@@ -186,6 +186,7 @@ func (d *Dispatcher) deliverOne(ctx context.Context, dlv domain.WebhookDelivery)
 			ID:                  domain.NewPrefixedID("att_"),
 			DeliveryID:          dlv.ID,
 			SessionID:           dlv.SessionID,
+			PayoutID:            dlv.PayoutID,
 			EventID:             dlv.EventID,
 			EventType:           dlv.EventType,
 			AttemptNumber:       attemptNum,
@@ -197,14 +198,20 @@ func (d *Dispatcher) deliverOne(ctx context.Context, dlv domain.WebhookDelivery)
 		}); err != nil {
 			d.logger.Error("persist successful webhook attempt failed", "delivery_id", dlv.ID, "error", err)
 		} else {
-			d.logger.Info("webhook delivered",
+			attrs := []any{
 				"delivery_id", dlv.ID,
-				"session_id", dlv.SessionID,
 				"event_id", dlv.EventID,
 				"event_type", dlv.EventType,
 				"attempt", attemptNum,
 				"http_status", resp.StatusCode,
-			)
+			}
+			if dlv.SessionID != "" {
+				attrs = append(attrs, "session_id", dlv.SessionID)
+			}
+			if dlv.PayoutID != "" {
+				attrs = append(attrs, "payout_id", dlv.PayoutID)
+			}
+			d.logger.Info("webhook delivered", attrs...)
 		}
 		return
 	}
@@ -251,6 +258,7 @@ func (d *Dispatcher) recordFailure(
 		ID:                  domain.NewPrefixedID("att_"),
 		DeliveryID:          dlv.ID,
 		SessionID:           dlv.SessionID,
+		PayoutID:            dlv.PayoutID,
 		EventID:             dlv.EventID,
 		EventType:           dlv.EventType,
 		AttemptNumber:       attemptNum,
@@ -263,14 +271,20 @@ func (d *Dispatcher) recordFailure(
 	}); err != nil {
 		d.logger.Error("persist failed webhook attempt failed", "delivery_id", dlv.ID, "error", err)
 	} else {
-		d.logger.Warn("webhook delivery failed",
+		attrs := []any{
 			"delivery_id", dlv.ID,
-			"session_id", dlv.SessionID,
 			"event_id", dlv.EventID,
 			"attempt", attemptNum,
 			"status", dlv.Status,
 			"error", errMsg,
-		)
+		}
+		if dlv.SessionID != "" {
+			attrs = append(attrs, "session_id", dlv.SessionID)
+		}
+		if dlv.PayoutID != "" {
+			attrs = append(attrs, "payout_id", dlv.PayoutID)
+		}
+		d.logger.Warn("webhook delivery failed", attrs...)
 	}
 }
 

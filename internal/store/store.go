@@ -32,10 +32,28 @@ type SessionPage struct {
 	TotalItems int
 }
 
+// PayoutFilter filters paginated payout queries.
+type PayoutFilter struct {
+	MerchantID     string
+	Status         string
+	ReferenceQuery string
+	Page           int
+	PageSize       int
+}
+
+// PayoutPage holds a page of payouts with total count.
+type PayoutPage struct {
+	Items      []domain.Payout
+	Page       int
+	PageSize   int
+	TotalItems int
+}
+
 // DeliveryFilter filters paginated webhook outbox delivery queries.
 type DeliveryFilter struct {
 	MerchantID string
 	SessionID  string
+	PayoutID   string
 	Status     string
 	EventType  string
 	Page       int
@@ -55,6 +73,8 @@ type OverviewStats struct {
 	TotalMerchants      int            `json:"totalMerchants"`
 	TotalSessions       int            `json:"totalSessions"`
 	SessionsByStatus    map[string]int `json:"sessionsByStatus"`
+	TotalPayouts        int            `json:"totalPayouts"`
+	PayoutsByStatus     map[string]int `json:"payoutsByStatus"`
 	PendingDeliveries   int            `json:"pendingDeliveries"`
 	DeliveredDeliveries int            `json:"deliveredDeliveries"`
 	DeadLetterCount     int            `json:"deadLetterCount"`
@@ -75,6 +95,11 @@ type Store interface {
 	GetSession(ctx context.Context, sessionID string) (domain.PaymentSession, error)
 	ListSessions(ctx context.Context, filter SessionFilter) (SessionPage, error)
 	ListRefundsBySession(ctx context.Context, sessionID string) ([]domain.RefundRecord, error)
+
+	GetPayout(ctx context.Context, payoutID string) (domain.Payout, error)
+	ListPayouts(ctx context.Context, filter PayoutFilter) (PayoutPage, error)
+	ListWebhookAttemptsByPayout(ctx context.Context, payoutID string) ([]domain.WebhookAttempt, error)
+
 	ListWebhookDeliveries(ctx context.Context, filter DeliveryFilter) (DeliveryPage, error)
 	GetWebhookDelivery(ctx context.Context, deliveryID string) (domain.WebhookDelivery, error)
 	ListWebhookAttemptsBySession(ctx context.Context, sessionID string) ([]domain.WebhookAttempt, error)
@@ -89,6 +114,11 @@ type Tx interface {
 	GetSessionByIdempotencyKey(ctx context.Context, merchantID, key string) (domain.PaymentSession, error)
 	CreateSession(ctx context.Context, s domain.PaymentSession) (domain.PaymentSession, error)
 	UpdateSession(ctx context.Context, s domain.PaymentSession) (domain.PaymentSession, error)
+
+	GetPayoutForUpdate(ctx context.Context, payoutID string) (domain.Payout, error)
+	GetPayoutByIdempotencyKey(ctx context.Context, merchantID, key string) (domain.Payout, error)
+	CreatePayout(ctx context.Context, p domain.Payout) (domain.Payout, error)
+	UpdatePayout(ctx context.Context, p domain.Payout) (domain.Payout, error)
 
 	CreateRefund(ctx context.Context, r domain.RefundRecord) (domain.RefundRecord, error)
 

@@ -14,6 +14,7 @@ tags:
   - name: System
   - name: Merchant Sessions
   - name: Merchant Refunds
+  - name: Merchant Payouts
   - name: Simulator UI & Controls
   - name: Provider Profiles
   - name: Developer Console
@@ -180,6 +181,71 @@ paths:
         '422':
           $ref: '#/components/responses/ValidationError'
 
+  /api/v1/payouts:
+    post:
+      tags: [Merchant Payouts]
+      summary: Create an outbound payout (withdrawal)
+      security:
+        - MerchantApiKey: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePayoutRequest'
+      responses:
+        '201':
+          description: Payout created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payout'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    get:
+      tags: [Merchant Payouts]
+      summary: List payouts owned by the authenticated merchant
+      security:
+        - MerchantApiKey: []
+      parameters:
+        - { name: status, in: query, schema: { type: string } }
+        - { name: referenceQuery, in: query, schema: { type: string } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: pageSize, in: query, schema: { type: integer, default: 20 } }
+      responses:
+        '200':
+          description: Paginated payouts
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListPayoutsResponse'
+
+  /api/v1/payouts/{payoutId}:
+    get:
+      tags: [Merchant Payouts]
+      summary: Get payout status and webhook attempts
+      security:
+        - MerchantApiKey: []
+      parameters:
+        - { name: payoutId, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Payout details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payout'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
   /checkout/{sessionId}:
     get:
       tags: [Simulator UI & Controls]
@@ -214,6 +280,30 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SimulatePaymentResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/payouts/{payoutId}/simulate:
+    post:
+      tags: [Simulator UI & Controls]
+      summary: Trigger a mock payout lifecycle transition and enqueue signed webhooks
+      parameters:
+        - { name: payoutId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SimulatePayoutRequest'
+      responses:
+        '200':
+          description: Payout outcome triggered
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimulatePayoutResponse'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -277,6 +367,34 @@ paths:
       responses:
         '200':
           description: Session detail
+
+  /api/v1/console/payouts:
+    get:
+      tags: [Developer Console]
+      summary: Cross-merchant payout list
+      security:
+        - ConsoleAdminKey: []
+      responses:
+        '200':
+          description: Paginated payouts
+    post:
+      tags: [Developer Console]
+      summary: Playground create payout
+      security:
+        - ConsoleAdminKey: []
+      responses:
+        '201':
+          description: Created payout
+
+  /api/v1/console/payouts/{payoutId}:
+    get:
+      tags: [Developer Console]
+      summary: Full payout detail with deliveries and attempts
+      security:
+        - ConsoleAdminKey: []
+      responses:
+        '200':
+          description: Payout detail
 
   /api/v1/console/deliveries:
     get:
@@ -529,3 +647,80 @@ components:
         session: { $ref: '#/components/schemas/PaymentSession' }
         triggeredEventType: { type: string }
         redirectUrl: { type: string, format: uri }
+
+    PayoutDestination:
+      type: object
+      required: [label]
+      properties:
+        type: { type: string, default: bank_account }
+        label: { type: string, example: "Demo Bank ****1234" }
+
+    CreatePayoutRequest:
+      type: object
+      required: [referenceId, orderNumber, amount, destination]
+      properties:
+        referenceId: { type: string }
+        orderNumber: { type: string }
+        amount: { $ref: '#/components/schemas/Money' }
+        destination: { $ref: '#/components/schemas/PayoutDestination' }
+        webhookUrl: { type: string, format: uri }
+        providerProfile: { type: string, default: standard }
+        metadata:
+          type: object
+          additionalProperties: { type: string }
+        faultConfig: { $ref: '#/components/schemas/FaultConfig' }
+
+    Payout:
+      type: object
+      required: [payoutId, referenceId, orderNumber, status, amount, destination, createdAt, updatedAt]
+      properties:
+        payoutId: { type: string }
+        merchantId: { type: string }
+        providerProfile: { type: string }
+        referenceId: { type: string }
+        orderNumber: { type: string }
+        status:
+          type: string
+          enum: [PENDING, PROCESSING, SUCCEEDED, FAILED]
+        amount: { $ref: '#/components/schemas/Money' }
+        destination: { $ref: '#/components/schemas/PayoutDestination' }
+        failureCode: { type: [string, 'null'] }
+        failureReason: { type: [string, 'null'] }
+        metadata:
+          type: object
+          additionalProperties: { type: string }
+        webhookAttempts:
+          type: array
+          items: { $ref: '#/components/schemas/WebhookAttempt' }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    ListPayoutsResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Payout' }
+        page: { type: integer }
+        pageSize: { type: integer }
+        totalItems: { type: integer }
+
+    SimulatePayoutRequest:
+      type: object
+      required: [action]
+      properties:
+        action:
+          type: string
+          enum: [process, succeed, fail, replay_webhook]
+        failureCode: { type: string }
+        failureReason: { type: string }
+        delayMs: { type: integer, minimum: 0 }
+        corruptSignature: { type: boolean }
+        duplicateDeliveryCount: { type: integer, minimum: 1, maximum: 5 }
+
+    SimulatePayoutResponse:
+      type: object
+      required: [payout, triggeredEventType]
+      properties:
+        payout: { $ref: '#/components/schemas/Payout' }
+        triggeredEventType: { type: string }

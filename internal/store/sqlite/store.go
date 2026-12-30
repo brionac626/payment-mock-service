@@ -303,6 +303,76 @@ func (s *Store) ListRefundsBySession(ctx context.Context, sessionID string) ([]d
 	return out, rows.Err()
 }
 
+func (s *Store) GetPayout(ctx context.Context, payoutID string) (domain.Payout, error) {
+	s.txMu.Lock()
+	defer s.txMu.Unlock()
+	row := s.db.QueryRowContext(ctx, payoutSelectCols+` FROM payouts WHERE payout_id = ?`, payoutID)
+	p, err := scanPayout(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Payout{}, store.ErrNotFound
+	}
+	return p, err
+}
+
+func (s *Store) ListPayouts(ctx context.Context, filter store.PayoutFilter) (store.PayoutPage, error) {
+	s.txMu.Lock()
+	defer s.txMu.Unlock()
+	page, pageSize := store.NormalizePagination(filter.Page, filter.PageSize)
+
+	var where []string
+	var args []any
+	if filter.MerchantID != "" {
+		where = append(where, "merchant_id = ?")
+		args = append(args, filter.MerchantID)
+	}
+	if filter.Status != "" {
+		where = append(where, "status = ?")
+		args = append(args, filter.Status)
+	}
+	if q := strings.TrimSpace(filter.ReferenceQuery); q != "" {
+		like := "%" + strings.ToLower(q) + "%"
+		where = append(where, "(LOWER(reference_id) LIKE ? OR LOWER(order_number) LIKE ? OR LOWER(payout_id) LIKE ?)")
+		args = append(args, like, like, like)
+	}
+	whereSQL := ""
+	if len(where) > 0 {
+		whereSQL = " WHERE " + strings.Join(where, " AND ")
+	}
+
+	var total int
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM payouts"+whereSQL, args...).Scan(&total); err != nil {
+		return store.PayoutPage{}, err
+	}
+
+	queryArgs := append(append([]any{}, args...), pageSize, (page-1)*pageSize)
+	rows, err := s.db.QueryContext(ctx, payoutSelectCols+" FROM payouts"+whereSQL+" ORDER BY created_at DESC, payout_id DESC LIMIT ? OFFSET ?", queryArgs...)
+	if err != nil {
+		return store.PayoutPage{}, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	items := make([]domain.Payout, 0)
+	for rows.Next() {
+		p, err := scanPayout(rows)
+		if err != nil {
+			return store.PayoutPage{}, err
+		}
+		items = append(items, p)
+	}
+	return store.PayoutPage{Items: items, Page: page, PageSize: pageSize, TotalItems: total}, rows.Err()
+}
+
+func (s *Store) ListWebhookAttemptsByPayout(ctx context.Context, payoutID string) ([]domain.WebhookAttempt, error) {
+	s.txMu.Lock()
+	defer s.txMu.Unlock()
+	rows, err := s.db.QueryContext(ctx, attemptSelectCols+" FROM webhook_attempts WHERE payout_id = ? ORDER BY delivered_at DESC, attempt_number DESC", payoutID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	return scanAttempts(rows)
+}
+
 func (s *Store) ListWebhookDeliveries(ctx context.Context, filter store.DeliveryFilter) (store.DeliveryPage, error) {
 	s.txMu.Lock()
 	defer s.txMu.Unlock()
@@ -317,6 +387,10 @@ func (s *Store) ListWebhookDeliveries(ctx context.Context, filter store.Delivery
 	if filter.SessionID != "" {
 		where = append(where, "session_id = ?")
 		args = append(args, filter.SessionID)
+	}
+	if filter.PayoutID != "" {
+		where = append(where, "payout_id = ?")
+		args = append(args, filter.PayoutID)
 	}
 	if filter.Status != "" {
 		where = append(where, "status = ?")
@@ -390,7 +464,10 @@ func (s *Store) ListWebhookAttemptsByDelivery(ctx context.Context, deliveryID st
 func (s *Store) GetOverviewStats(ctx context.Context) (store.OverviewStats, error) {
 	s.txMu.Lock()
 	defer s.txMu.Unlock()
-	stats := store.OverviewStats{SessionsByStatus: make(map[string]int)}
+	stats := store.OverviewStats{
+		SessionsByStatus: make(map[string]int),
+		PayoutsByStatus:  make(map[string]int),
+	}
 	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM merchants").Scan(&stats.TotalMerchants); err != nil {
 		return store.OverviewStats{}, err
 	}
@@ -409,6 +486,23 @@ func (s *Store) GetOverviewStats(ctx context.Context) (store.OverviewStats, erro
 		stats.TotalSessions += cnt
 	}
 	if err := rows.Err(); err != nil {
+		return store.OverviewStats{}, err
+	}
+	pRows, err := s.db.QueryContext(ctx, "SELECT status, COUNT(*) FROM payouts GROUP BY status")
+	if err != nil {
+		return store.OverviewStats{}, err
+	}
+	defer func() { _ = pRows.Close() }()
+	for pRows.Next() {
+		var st string
+		var cnt int
+		if err := pRows.Scan(&st, &cnt); err != nil {
+			return store.OverviewStats{}, err
+		}
+		stats.PayoutsByStatus[st] = cnt
+		stats.TotalPayouts += cnt
+	}
+	if err := pRows.Err(); err != nil {
 		return store.OverviewStats{}, err
 	}
 	dRows, err := s.db.QueryContext(ctx, "SELECT status, COUNT(*) FROM webhook_deliveries GROUP BY status")
@@ -562,6 +656,92 @@ func (t *sqliteTx) UpdateSession(ctx context.Context, sess domain.PaymentSession
 	return sess, nil
 }
 
+func (t *sqliteTx) GetPayoutForUpdate(ctx context.Context, payoutID string) (domain.Payout, error) {
+	row := t.tx.QueryRowContext(ctx, payoutSelectCols+" FROM payouts WHERE payout_id = ?", payoutID)
+	p, err := scanPayout(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Payout{}, store.ErrNotFound
+	}
+	return p, err
+}
+
+func (t *sqliteTx) GetPayoutByIdempotencyKey(ctx context.Context, merchantID, key string) (domain.Payout, error) {
+	if key == "" {
+		return domain.Payout{}, store.ErrNotFound
+	}
+	row := t.tx.QueryRowContext(ctx, payoutSelectCols+" FROM payouts WHERE merchant_id = ? AND idempotency_key = ?", merchantID, key)
+	p, err := scanPayout(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Payout{}, store.ErrNotFound
+	}
+	return p, err
+}
+
+func (t *sqliteTx) CreatePayout(ctx context.Context, p domain.Payout) (domain.Payout, error) {
+	now := time.Now().UTC()
+	if p.CreatedAt.IsZero() {
+		p.CreatedAt = now
+	}
+	p.UpdatedAt = now
+	destRaw, _ := json.Marshal(p.Destination)
+	meta := p.Metadata
+	if meta == nil {
+		meta = map[string]string{}
+	}
+	metaRaw, _ := json.Marshal(meta)
+	faultRaw, _ := json.Marshal(p.FaultConfig)
+	contentType := p.LastEventContentType
+	if contentType == "" {
+		contentType = "application/json"
+	}
+
+	_, err := t.tx.ExecContext(ctx, `
+		INSERT INTO payouts (
+			payout_id, merchant_id, provider_profile, idempotency_key, reference_id, order_number,
+			status, amount_minor, currency, destination_json, webhook_url, metadata_json, fault_config_json,
+			failure_code, failure_reason, last_event_id, last_event_type, last_event_payload,
+			last_event_content_type, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, p.PayoutID, p.MerchantID, p.ProviderProfile, nullableString(p.IdempotencyKey), p.ReferenceID, p.OrderNumber,
+		string(p.Status), p.AmountMinor, p.Currency, string(destRaw), p.WebhookURL, string(metaRaw), string(faultRaw),
+		p.FailureCode, p.FailureReason, p.LastEventID, p.LastEventType, p.LastEventPayload,
+		contentType, formatTime(p.CreatedAt), formatTime(p.UpdatedAt))
+	if err != nil {
+		if isUniqueErr(err) {
+			return domain.Payout{}, store.ErrConflict
+		}
+		return domain.Payout{}, fmt.Errorf("insert payout: %w", err)
+	}
+	return p, nil
+}
+
+func (t *sqliteTx) UpdatePayout(ctx context.Context, p domain.Payout) (domain.Payout, error) {
+	p.UpdatedAt = time.Now().UTC()
+	faultRaw, _ := json.Marshal(p.FaultConfig)
+	contentType := p.LastEventContentType
+	if contentType == "" {
+		contentType = "application/json"
+	}
+
+	res, err := t.tx.ExecContext(ctx, `
+		UPDATE payouts SET
+			status = ?, fault_config_json = ?, failure_code = ?, failure_reason = ?,
+			last_event_id = ?, last_event_type = ?, last_event_payload = ?,
+			last_event_content_type = ?, updated_at = ?
+		WHERE payout_id = ?
+	`, string(p.Status), string(faultRaw), p.FailureCode, p.FailureReason,
+		p.LastEventID, p.LastEventType, p.LastEventPayload,
+		contentType, formatTime(p.UpdatedAt), p.PayoutID)
+	if err != nil {
+		return domain.Payout{}, fmt.Errorf("update payout: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return domain.Payout{}, store.ErrNotFound
+	}
+	return p, nil
+}
+
 func (t *sqliteTx) CreateRefund(ctx context.Context, r domain.RefundRecord) (domain.RefundRecord, error) {
 	if r.CreatedAt.IsZero() {
 		r.CreatedAt = time.Now().UTC()
@@ -594,11 +774,11 @@ func (t *sqliteTx) EnqueueWebhookDelivery(ctx context.Context, d domain.WebhookD
 	}
 	_, err := t.tx.ExecContext(ctx, `
 		INSERT INTO webhook_deliveries (
-			id, session_id, merchant_id, provider_profile, event_id, event_type,
+			id, session_id, payout_id, merchant_id, provider_profile, event_id, event_type,
 			target_url, content_type, payload, corrupt_signature, status, attempts,
 			max_attempts, next_attempt_at, last_http_status, last_error, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, d.ID, d.SessionID, d.MerchantID, d.ProviderProfile, d.EventID, d.EventType,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, d.ID, nullableString(d.SessionID), nullableString(d.PayoutID), d.MerchantID, d.ProviderProfile, d.EventID, d.EventType,
 		d.TargetURL, d.ContentType, d.Payload, corrupt, string(d.Status), d.Attempts,
 		d.MaxAttempts, formatTime(d.NextAttemptAt), d.LastHTTPStatus, d.LastError,
 		formatTime(d.CreatedAt), formatTime(d.UpdatedAt))
@@ -678,10 +858,10 @@ func (t *sqliteTx) InsertWebhookAttempt(ctx context.Context, a domain.WebhookAtt
 	headersRaw, _ := json.Marshal(headers)
 	_, err := t.tx.ExecContext(ctx, `
 		INSERT INTO webhook_attempts (
-			id, delivery_id, session_id, event_id, event_type, attempt_number,
+			id, delivery_id, session_id, payout_id, event_id, event_type, attempt_number,
 			request_headers_json, http_status, response_body_snippet, latency_ms, error_message, delivered_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, a.ID, a.DeliveryID, a.SessionID, a.EventID, a.EventType, a.AttemptNumber,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, a.ID, a.DeliveryID, nullableString(a.SessionID), nullableString(a.PayoutID), a.EventID, a.EventType, a.AttemptNumber,
 		string(headersRaw), a.HTTPStatus, a.ResponseBodySnippet, a.LatencyMs, a.ErrorMessage, formatTime(a.DeliveredAt))
 	return err
 }
@@ -723,11 +903,16 @@ const sessionSelectCols = `SELECT session_id, merchant_id, provider_profile, COA
 	failure_code, failure_reason, last_event_id, last_event_type, last_event_payload,
 	last_event_content_type, expires_at, created_at, updated_at`
 
-const deliverySelectCols = `SELECT id, session_id, merchant_id, provider_profile, event_id, event_type,
+const payoutSelectCols = `SELECT payout_id, merchant_id, provider_profile, COALESCE(idempotency_key, ''), reference_id, order_number,
+	status, amount_minor, currency, destination_json, webhook_url, metadata_json, fault_config_json,
+	failure_code, failure_reason, last_event_id, last_event_type, last_event_payload,
+	last_event_content_type, created_at, updated_at`
+
+const deliverySelectCols = `SELECT id, session_id, payout_id, merchant_id, provider_profile, event_id, event_type,
 	target_url, content_type, payload, corrupt_signature, status, attempts,
 	max_attempts, next_attempt_at, last_http_status, last_error, created_at, updated_at`
 
-const attemptSelectCols = `SELECT id, delivery_id, session_id, event_id, event_type, attempt_number,
+const attemptSelectCols = `SELECT id, delivery_id, session_id, payout_id, event_id, event_type, attempt_number,
 	request_headers_json, http_status, response_body_snippet, latency_ms, error_message, delivered_at`
 
 func scanMerchant(sc scanner) (domain.Merchant, error) {
@@ -803,18 +988,65 @@ func scanSession(sc scanner) (domain.PaymentSession, error) {
 	return s, nil
 }
 
+func scanPayout(sc scanner) (domain.Payout, error) {
+	var p domain.Payout
+	var statusRaw, destRaw, metaRaw, faultRaw string
+	var failCode, failReason, lastEvtID, lastEvtType sql.NullString
+	var createdRaw, updatedRaw string
+
+	if err := sc.Scan(
+		&p.PayoutID, &p.MerchantID, &p.ProviderProfile, &p.IdempotencyKey, &p.ReferenceID, &p.OrderNumber,
+		&statusRaw, &p.AmountMinor, &p.Currency, &destRaw, &p.WebhookURL, &metaRaw, &faultRaw,
+		&failCode, &failReason, &lastEvtID, &lastEvtType, &p.LastEventPayload,
+		&p.LastEventContentType, &createdRaw, &updatedRaw,
+	); err != nil {
+		return domain.Payout{}, err
+	}
+	p.Status = domain.PayoutStatus(statusRaw)
+	_ = json.Unmarshal([]byte(destRaw), &p.Destination)
+	p.Metadata = map[string]string{}
+	_ = json.Unmarshal([]byte(metaRaw), &p.Metadata)
+	_ = json.Unmarshal([]byte(faultRaw), &p.FaultConfig)
+	if failCode.Valid {
+		v := failCode.String
+		p.FailureCode = &v
+	}
+	if failReason.Valid {
+		v := failReason.String
+		p.FailureReason = &v
+	}
+	if lastEvtID.Valid {
+		v := lastEvtID.String
+		p.LastEventID = &v
+	}
+	if lastEvtType.Valid {
+		v := lastEvtType.String
+		p.LastEventType = &v
+	}
+	p.CreatedAt, _ = parseTime(createdRaw)
+	p.UpdatedAt, _ = parseTime(updatedRaw)
+	return p, nil
+}
+
 func scanDelivery(sc scanner) (domain.WebhookDelivery, error) {
 	var d domain.WebhookDelivery
 	var corrupt int
+	var sessID, payoutID sql.NullString
 	var statusRaw, nextRaw, createdRaw, updatedRaw string
 	var lastStatus sql.NullInt64
 	var lastErr sql.NullString
 	if err := sc.Scan(
-		&d.ID, &d.SessionID, &d.MerchantID, &d.ProviderProfile, &d.EventID, &d.EventType,
+		&d.ID, &sessID, &payoutID, &d.MerchantID, &d.ProviderProfile, &d.EventID, &d.EventType,
 		&d.TargetURL, &d.ContentType, &d.Payload, &corrupt, &statusRaw, &d.Attempts,
 		&d.MaxAttempts, &nextRaw, &lastStatus, &lastErr, &createdRaw, &updatedRaw,
 	); err != nil {
 		return domain.WebhookDelivery{}, err
+	}
+	if sessID.Valid {
+		d.SessionID = sessID.String
+	}
+	if payoutID.Valid {
+		d.PayoutID = payoutID.String
 	}
 	d.CorruptSignature = corrupt == 1
 	d.Status = domain.DeliveryStatus(statusRaw)
@@ -836,14 +1068,21 @@ func scanAttempts(rows *sql.Rows) ([]domain.WebhookAttempt, error) {
 	out := make([]domain.WebhookAttempt, 0)
 	for rows.Next() {
 		var a domain.WebhookAttempt
+		var sessID, payoutID sql.NullString
 		var headersRaw, deliveredRaw string
 		var httpStatus sql.NullInt64
 		var snippet, errMsg sql.NullString
 		if err := rows.Scan(
-			&a.ID, &a.DeliveryID, &a.SessionID, &a.EventID, &a.EventType, &a.AttemptNumber,
+			&a.ID, &a.DeliveryID, &sessID, &payoutID, &a.EventID, &a.EventType, &a.AttemptNumber,
 			&headersRaw, &httpStatus, &snippet, &a.LatencyMs, &errMsg, &deliveredRaw,
 		); err != nil {
 			return nil, err
+		}
+		if sessID.Valid {
+			a.SessionID = sessID.String
+		}
+		if payoutID.Valid {
+			a.PayoutID = payoutID.String
 		}
 		a.RequestHeaders = map[string]string{}
 		_ = json.Unmarshal([]byte(headersRaw), &a.RequestHeaders)
@@ -863,6 +1102,13 @@ func scanAttempts(rows *sql.Rows) ([]domain.WebhookAttempt, error) {
 		out = append(out, a)
 	}
 	return out, rows.Err()
+}
+
+func nullableString(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
 }
 
 func isUniqueErr(err error) bool {

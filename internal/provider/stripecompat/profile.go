@@ -56,29 +56,53 @@ func mapEventType(canonical string) string {
 		return "charge.refunded"
 	case "refund.failed":
 		return "charge.refund.failed"
+	case "payout.processing":
+		return "payout.created"
+	case "payout.succeeded":
+		return "payout.paid"
+	case "payout.failed":
+		return "payout.failed"
 	default:
 		return canonical
 	}
 }
 
 func (p *Profile) BuildWebhookBody(merchant domain.Merchant, event domain.CanonicalEvent) ([]byte, string, error) {
-	obj := map[string]any{
-		"id":                  event.SessionID,
-		"object":              "checkout.session",
-		"client_reference_id": event.OrderID,
-		"amount_total":        event.Amount.AmountMinor,
-		"currency":            strings.ToLower(event.Amount.Currency),
-		"merchant_id":         merchant.ID,
-		"metadata":            event.Metadata,
-	}
-	if event.FailureReason != nil {
-		obj["last_payment_error"] = map[string]any{
-			"code":    event.FailureCode,
-			"message": *event.FailureReason,
+	var obj map[string]any
+	if event.PayoutID != "" {
+		obj = map[string]any{
+			"id":           event.PayoutID,
+			"object":       "payout",
+			"reference_id": event.ReferenceID,
+			"amount":       event.Amount.AmountMinor,
+			"currency":     strings.ToLower(event.Amount.Currency),
+			"merchant_id":  merchant.ID,
+			"destination":  event.Destination,
+			"metadata":     event.Metadata,
 		}
-	}
-	if event.RefundID != "" {
-		obj["refund_id"] = event.RefundID
+		if event.FailureReason != nil {
+			obj["failure_code"] = event.FailureCode
+			obj["failure_message"] = *event.FailureReason
+		}
+	} else {
+		obj = map[string]any{
+			"id":                  event.SessionID,
+			"object":              "checkout.session",
+			"client_reference_id": event.OrderID,
+			"amount_total":        event.Amount.AmountMinor,
+			"currency":            strings.ToLower(event.Amount.Currency),
+			"merchant_id":         merchant.ID,
+			"metadata":            event.Metadata,
+		}
+		if event.FailureReason != nil {
+			obj["last_payment_error"] = map[string]any{
+				"code":    event.FailureCode,
+				"message": *event.FailureReason,
+			}
+		}
+		if event.RefundID != "" {
+			obj["refund_id"] = event.RefundID
+		}
 	}
 	env := stripeEventEnvelope{
 		ID:      event.EventID,

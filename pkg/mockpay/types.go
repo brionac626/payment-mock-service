@@ -160,3 +160,79 @@ type ProblemDetail struct {
 	Instance string `json:"instance,omitempty"`
 	TraceID  string `json:"traceId,omitempty"`
 }
+
+// PayoutDestination describes the receiving account for an outbound payout.
+type PayoutDestination struct {
+	Type  string `json:"type"`
+	Label string `json:"label"`
+}
+
+// CreatePayoutRequest matches POST /api/v1/payouts.
+type CreatePayoutRequest struct {
+	ReferenceID     string            `json:"referenceId"`
+	OrderNumber     string            `json:"orderNumber"`
+	Amount          Money             `json:"amount"`
+	Destination     PayoutDestination `json:"destination"`
+	WebhookURL      string            `json:"webhookUrl,omitempty"`
+	ProviderProfile string            `json:"providerProfile,omitempty"`
+	Metadata        map[string]string `json:"metadata,omitempty"`
+	FaultConfig     *FaultConfig      `json:"faultConfig,omitempty"`
+}
+
+// Payout matches Payout schema in OpenAPI.
+type Payout struct {
+	PayoutID        string            `json:"payoutId"`
+	MerchantID      string            `json:"merchantId,omitempty"`
+	ProviderProfile string            `json:"providerProfile,omitempty"`
+	ReferenceID     string            `json:"referenceId"`
+	OrderNumber     string            `json:"orderNumber"`
+	Status          string            `json:"status"`
+	Amount          Money             `json:"amount"`
+	Destination     PayoutDestination `json:"destination"`
+	FailureCode     *string           `json:"failureCode,omitempty"`
+	FailureReason   *string           `json:"failureReason"`
+	Metadata        map[string]string `json:"metadata,omitempty"`
+	WebhookAttempts []WebhookAttempt  `json:"webhookAttempts"`
+	CreatedAt       time.Time         `json:"createdAt"`
+	UpdatedAt       time.Time         `json:"updatedAt"`
+}
+
+// ListPayoutsResponse matches GET /api/v1/payouts.
+type ListPayoutsResponse struct {
+	Items      []Payout `json:"items"`
+	Page       int      `json:"page"`
+	PageSize   int      `json:"pageSize"`
+	TotalItems int      `json:"totalItems"`
+}
+
+// SimulatePayoutRequest matches POST /api/v1/payouts/:payoutId/simulate.
+type SimulatePayoutRequest struct {
+	Action                 string `json:"action"`
+	FailureCode            string `json:"failureCode,omitempty"`
+	FailureReason          string `json:"failureReason,omitempty"`
+	DelayMs                int    `json:"delayMs,omitempty"`
+	CorruptSignature       bool   `json:"corruptSignature,omitempty"`
+	DuplicateDeliveryCount int    `json:"duplicateDeliveryCount,omitempty"`
+}
+
+// SimulatePayoutResponse matches SimulatePayoutResponse in OpenAPI.
+type SimulatePayoutResponse struct {
+	Payout             Payout `json:"payout"`
+	TriggeredEventType string `json:"triggeredEventType"`
+}
+
+// PayoutWebhookEvent represents a verified webhook event for payout lifecycle transitions.
+type PayoutWebhookEvent struct {
+	EventID       string            `json:"eventId"`
+	EventType     string            `json:"eventType"`
+	PayoutID      string            `json:"payoutId"`
+	MerchantID    string            `json:"merchantId,omitempty"`
+	ReferenceID   string            `json:"referenceId"`
+	OrderNumber   string            `json:"orderNumber,omitempty"`
+	Amount        Money             `json:"amount"`
+	Destination   PayoutDestination `json:"destination"`
+	FailureCode   *string           `json:"failureCode,omitempty"`
+	FailureReason *string           `json:"failureReason"`
+	Metadata      map[string]string `json:"metadata,omitempty"`
+	OccurredAt    time.Time         `json:"occurredAt"`
+}

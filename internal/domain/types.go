@@ -61,6 +61,22 @@ const (
 	DeliveryDeadLetter DeliveryStatus = "DEAD_LETTER"
 )
 
+// PayoutStatus represents the lifecycle state of an outbound payout (withdrawal).
+type PayoutStatus string
+
+const (
+	PayoutPending    PayoutStatus = "PENDING"
+	PayoutProcessing PayoutStatus = "PROCESSING"
+	PayoutSucceeded  PayoutStatus = "SUCCEEDED"
+	PayoutFailed     PayoutStatus = "FAILED"
+)
+
+// PayoutDestination describes the simulated receiving account for an outbound payout.
+type PayoutDestination struct {
+	Type  string `json:"type"`
+	Label string `json:"label"`
+}
+
 // Money uses integer minor units paired with an ISO-4217 currency code.
 type Money struct {
 	AmountMinor int64  `json:"amountMinor"`
@@ -150,6 +166,31 @@ type PaymentSession struct {
 	UpdatedAt             time.Time           `json:"updatedAt"`
 }
 
+// Payout represents an outbound payout (withdrawal) persisted in the store.
+type Payout struct {
+	PayoutID             string            `json:"payoutId"`
+	MerchantID           string            `json:"merchantId"`
+	ProviderProfile      string            `json:"providerProfile"`
+	IdempotencyKey       string            `json:"idempotencyKey,omitempty"`
+	ReferenceID          string            `json:"referenceId"`
+	OrderNumber          string            `json:"orderNumber"`
+	Status               PayoutStatus      `json:"status"`
+	AmountMinor          int64             `json:"amountMinor"`
+	Currency             string            `json:"currency"`
+	Destination          PayoutDestination `json:"destination"`
+	WebhookURL           string            `json:"webhookUrl"`
+	Metadata             map[string]string `json:"metadata"`
+	FaultConfig          FaultConfig       `json:"faultConfig"`
+	FailureCode          *string           `json:"failureCode,omitempty"`
+	FailureReason        *string           `json:"failureReason,omitempty"`
+	LastEventID          *string           `json:"lastEventId,omitempty"`
+	LastEventType        *string           `json:"lastEventType,omitempty"`
+	LastEventPayload     []byte            `json:"-"`
+	LastEventContentType string            `json:"-"`
+	CreatedAt            time.Time         `json:"createdAt"`
+	UpdatedAt            time.Time         `json:"updatedAt"`
+}
+
 // RefundRecord represents a full or partial refund attempt against a session.
 type RefundRecord struct {
 	RefundID    string       `json:"refundId"`
@@ -165,7 +206,8 @@ type RefundRecord struct {
 // WebhookDelivery represents a durable outbox delivery item.
 type WebhookDelivery struct {
 	ID               string         `json:"id"`
-	SessionID        string         `json:"sessionId"`
+	SessionID        string         `json:"sessionId,omitempty"`
+	PayoutID         string         `json:"payoutId,omitempty"`
 	MerchantID       string         `json:"merchantId"`
 	ProviderProfile  string         `json:"providerProfile"`
 	EventID          string         `json:"eventId"`
@@ -188,7 +230,8 @@ type WebhookDelivery struct {
 type WebhookAttempt struct {
 	ID                  string            `json:"id"`
 	DeliveryID          string            `json:"deliveryId"`
-	SessionID           string            `json:"sessionId"`
+	SessionID           string            `json:"sessionId,omitempty"`
+	PayoutID            string            `json:"payoutId,omitempty"`
 	EventID             string            `json:"eventId"`
 	EventType           string            `json:"eventType"`
 	AttemptNumber       int32             `json:"attemptNumber"`
@@ -204,9 +247,13 @@ type WebhookAttempt struct {
 type CanonicalEvent struct {
 	EventID            string              `json:"eventId"`
 	EventType          string              `json:"eventType"`
-	SessionID          string              `json:"sessionId"`
+	SessionID          string              `json:"sessionId,omitempty"`
+	PayoutID           string              `json:"payoutId,omitempty"`
+	ReferenceID        string              `json:"referenceId,omitempty"`
+	OrderNumber        string              `json:"orderNumber,omitempty"`
+	Destination        *PayoutDestination  `json:"destination,omitempty"`
 	MerchantID         string              `json:"merchantId"`
-	OrderID            string              `json:"orderId"`
+	OrderID            string              `json:"orderId,omitempty"`
 	Amount             Money               `json:"amount"`
 	PaymentMethod      PaymentMethod       `json:"paymentMethod,omitempty"`
 	FailureCode        *string             `json:"failureCode,omitempty"`

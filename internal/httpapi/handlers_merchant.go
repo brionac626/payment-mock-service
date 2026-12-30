@@ -20,6 +20,9 @@ func (h *handler) registerMerchantRoutes(e *echo.Echo) {
 	merchant.POST("/sessions/:sessionId/capture", h.captureSession)
 	merchant.POST("/sessions/:sessionId/void", h.voidSession)
 	merchant.POST("/refunds", h.createRefund)
+	merchant.POST("/payouts", h.createPayout)
+	merchant.GET("/payouts", h.listPayouts)
+	merchant.GET("/payouts/:payoutId", h.getPayout)
 }
 
 func (h *handler) createSession(c echo.Context) error {
@@ -139,4 +142,64 @@ func (h *handler) createRefund(c echo.Context) error {
 		return err
 	}
 	return c.JSON(http.StatusAccepted, rec)
+}
+
+func (h *handler) createPayout(c echo.Context) error {
+	var req mockpay.CreatePayoutRequest
+	if err := c.Bind(&req); err != nil {
+		return service.ValidationError("請求 JSON 格式不正確")
+	}
+	var fault *domain.FaultConfig
+	if req.FaultConfig != nil {
+		f := domain.FaultConfig{
+			WebhookDelayMs:         req.FaultConfig.WebhookDelayMs,
+			CorruptSignature:       req.FaultConfig.CorruptSignature,
+			DuplicateDeliveryCount: req.FaultConfig.DuplicateDeliveryCount,
+			AutoOutcome:            req.FaultConfig.AutoOutcome,
+			AutoOutcomeDelayMs:     req.FaultConfig.AutoOutcomeDelayMs,
+		}
+		fault = &f
+	}
+	m := merchantFromContext(c)
+	payout, err := h.svc.CreatePayout(c.Request().Context(), m, service.CreatePayoutInput{
+		IdempotencyKey:  c.Request().Header.Get(mockpay.HeaderIdempotencyKey),
+		ReferenceID:     req.ReferenceID,
+		OrderNumber:     req.OrderNumber,
+		Amount:          domain.Money{AmountMinor: req.Amount.AmountMinor, Currency: req.Amount.Currency},
+		Destination:     domain.PayoutDestination{Type: req.Destination.Type, Label: req.Destination.Label},
+		WebhookURL:      req.WebhookURL,
+		ProviderProfile: req.ProviderProfile,
+		Metadata:        req.Metadata,
+		FaultConfig:     fault,
+	})
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusCreated, payout)
+}
+
+func (h *handler) listPayouts(c echo.Context) error {
+	m := merchantFromContext(c)
+	page, _ := strconv.Atoi(c.QueryParam("page"))
+	pageSize, _ := strconv.Atoi(c.QueryParam("pageSize"))
+	resp, err := h.svc.ListPayouts(c.Request().Context(), store.PayoutFilter{
+		MerchantID:     m.ID,
+		Status:         c.QueryParam("status"),
+		ReferenceQuery: c.QueryParam("referenceQuery"),
+		Page:           page,
+		PageSize:       pageSize,
+	})
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, resp)
+}
+
+func (h *handler) getPayout(c echo.Context) error {
+	m := merchantFromContext(c)
+	payout, err := h.svc.GetPayoutForMerchant(c.Request().Context(), m.ID, c.Param("payoutId"))
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, payout)
 }
