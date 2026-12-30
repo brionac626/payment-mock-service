@@ -1,0 +1,545 @@
+<!doctype html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light dark" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e7490'/%3E%3Cpath d='M9 16l5 5 9-10' fill='none' stroke='%23ffffff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <title>Payment Mock Service · Developer Console</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f4f6f8;
+      --card: #ffffff;
+      --border: #cbd5e1;
+      --text: #1e293b;
+      --muted: #64748b;
+      --accent: #0e7490;
+      --ok-bg: #e6f4ec;
+      --ok-fg: #0f5132;
+      --err-bg: #fce8e6;
+      --err-fg: #842029;
+      --warn-bg: #fff3e0;
+      --warn-fg: #7c3f00;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f1419;
+        --card: #161d24;
+        --border: #2e3b49;
+        --text: #f1f5f9;
+        --muted: #94a3b8;
+        --accent: #38bdf8;
+        --ok-bg: #102b1e;
+        --ok-fg: #86efac;
+        --err-bg: #311417;
+        --err-fg: #fca5a5;
+        --warn-bg: #2c210b;
+        --warn-fg: #fcd34d;
+      }
+    }
+    @supports (color: light-dark(white, black)) {
+      :root {
+        --bg: light-dark(#f4f6f8, #0f1419);
+        --card: light-dark(#ffffff, #161d24);
+        --border: light-dark(#cbd5e1, #2e3b49);
+        --text: light-dark(#1e293b, #f1f5f9);
+        --muted: light-dark(#64748b, #94a3b8);
+        --accent: light-dark(#0e7490, #38bdf8);
+        --ok-bg: light-dark(#e6f4ec, #102b1e);
+        --ok-fg: light-dark(#0f5132, #86efac);
+        --err-bg: light-dark(#fce8e6, #311417);
+        --err-fg: light-dark(#842029, #fca5a5);
+        --warn-bg: light-dark(#fff3e0, #2c210b);
+        --warn-fg: light-dark(#7c3f00, #fcd34d);
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    .shell { max-width: 78rem; margin: 0 auto; padding: 1.5rem; }
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 1rem; margin-bottom: 1.25rem;
+    }
+    h1 { margin: 0; font-size: 1.35rem; }
+    .meta { font-size: 0.84rem; color: var(--muted); }
+    .kpis {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr));
+      gap: 0.75rem; margin-bottom: 1.25rem;
+    }
+    .kpi {
+      background: var(--card); border: 1px solid var(--border); border-radius: 0.65rem; padding: 0.9rem 1rem;
+    }
+    .kpi-label { font-size: 0.78rem; color: var(--muted); }
+    .kpi-value { font-size: 1.45rem; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 0.2rem; }
+    .auth-bar {
+      background: var(--warn-bg); color: var(--warn-fg); border: 1px solid var(--border);
+      padding: 0.75rem 1rem; border-radius: 0.5rem; margin-bottom: 1rem;
+      display: flex; flex-wrap: wrap; gap: 0.65rem; align-items: center;
+    }
+    .tablist {
+      display: flex; overflow-x: auto; gap: 0.25rem; border-bottom: 1px solid var(--border); margin-bottom: 1rem;
+    }
+    [role="tab"] {
+      position: relative; flex: none; cursor: pointer; border: 0; background: transparent;
+      color: var(--muted); padding: 0.7rem 1rem; font-size: 0.92rem; font-weight: 600;
+    }
+    [role="tab"][aria-selected="true"] { color: var(--accent); }
+    [role="tab"][aria-selected="true"]::after {
+      content: ""; position: absolute; inset: auto 0 0; border-block-end: 3px solid var(--accent);
+    }
+    .toolbar {
+      display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; margin-bottom: 0.85rem;
+    }
+    input, select, textarea {
+      padding: 0.48rem 0.65rem; border-radius: 0.4rem; border: 1px solid var(--border);
+      background: var(--card); color: var(--text); font-family: inherit; font-size: 0.88rem;
+    }
+    button.btn {
+      cursor: pointer; padding: 0.5rem 0.9rem; border-radius: 0.45rem; border: 1px solid var(--border);
+      background: var(--card); color: var(--text); font-size: 0.86rem; font-weight: 600;
+    }
+    button.btn.primary { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+    @media (prefers-color-scheme: dark) { button.btn.primary { color: #082f49; } }
+    button.btn.sm { padding: 0.3rem 0.6rem; font-size: 0.78rem; }
+    .table-wrapper {
+      overflow: auto; max-inline-size: 100%; max-block-size: min(560px, 75vh);
+      container-type: inline-size; background: var(--card); border: 1px solid var(--border); border-radius: 0.6rem;
+    }
+    table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.86rem; }
+    thead { position: sticky; inset-block-start: 0; z-index: 1; background: var(--bg); }
+    th, td { padding: 0.65rem 0.85rem; text-align: left; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    tbody th { position: sticky; inset-inline-start: 0; background: var(--card); font-weight: 600; }
+    .pill {
+      display: inline-block; padding: 0.16rem 0.5rem; border-radius: 0.35rem; font-size: 0.75rem; font-weight: 700;
+      background: var(--bg); border: 1px solid var(--border);
+    }
+    .pill.ok { background: var(--ok-bg); color: var(--ok-fg); }
+    .pill.err { background: var(--err-bg); color: var(--err-fg); }
+    .pill.warn { background: var(--warn-bg); color: var(--warn-fg); }
+    @container (width < 680px) {
+      table, thead, tbody, tr, th, td { display: block; }
+      thead { display: none; }
+      tr { margin-block-end: 0.75rem; border-bottom: 2px solid var(--border); padding: 0.4rem 0; }
+      tbody th { position: static; background: var(--bg); }
+      td::before { content: attr(data-label) ": "; font-weight: 600; color: var(--muted); }
+    }
+    dialog {
+      width: min(94vw, 44rem); border: 1px solid var(--border); border-radius: 0.75rem;
+      background: var(--card); color: var(--text); padding: 1.35rem;
+    }
+    dialog:modal { overscroll-behavior: contain; }
+    dialog::backdrop { overflow: hidden; overscroll-behavior: contain; background: rgb(0 0 0 / 0.45); }
+    dialog h2 { margin: 0 0 0.9rem; font-size: 1.12rem; }
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 0.75rem; }
+    .form-grid label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.84rem; }
+    .dialog-actions { display: flex; justify-content: flex-end; gap: 0.6rem; margin-top: 1.1rem; }
+    pre {
+      color-scheme: dark;
+      background: #0d1117; color: #e6edf3; padding: 0.85rem; border-radius: 0.5rem;
+      overflow-x: auto; font-size: 0.8rem; max-height: 18rem;
+    }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 0.6rem; padding: 1.2rem; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.82rem; }
+    .secret-box { padding: 0.75rem; border: 1px solid var(--accent); border-radius: 0.5rem; background: var(--bg); margin-top: 0.75rem; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header>
+      <div>
+        <h1>Payment Mock Service · Console</h1>
+        <div class="meta" id="meta-line">載入中...</div>
+      </div>
+      <div class="toolbar" style="margin:0">
+        <button type="button" class="btn" id="btn-refresh">↻ 重新整理</button>
+        <button type="button" class="btn primary" id="btn-open-playground">+ 建立測試 Session</button>
+      </div>
+    </header>
+
+    <div class="auth-bar" id="auth-bar" hidden>
+      <span>此服務已啟用控制台金鑰保護，請輸入 `CONSOLE_ADMIN_KEY`：</span>
+      <input type="password" id="admin-key-input" placeholder="X-Console-Admin-Key" />
+      <button type="button" class="btn primary sm" id="btn-save-key">驗證</button>
+    </div>
+
+    <section class="kpis" aria-label="總覽指標">
+      <div class="kpi"><div class="kpi-label">商戶數</div><div class="kpi-value" id="kpi-merchants">0</div></div>
+      <div class="kpi"><div class="kpi-label">付款 Sessions</div><div class="kpi-value" id="kpi-sessions">0</div></div>
+      <div class="kpi"><div class="kpi-label">已送達 Webhooks</div><div class="kpi-value" id="kpi-delivered">0</div></div>
+      <div class="kpi"><div class="kpi-label">待派發 / 重試</div><div class="kpi-value" id="kpi-pending">0</div></div>
+      <div class="kpi"><div class="kpi-label">Dead Letter</div><div class="kpi-value" id="kpi-dlq">0</div></div>
+    </section>
+
+    <div class="tablist" role="tablist" aria-label="控制台功能">
+      <button type="button" role="tab" id="tab-sessions" aria-selected="true" tabindex="0" data-panel="sessions">Sessions</button>
+      <button type="button" role="tab" id="tab-deliveries" aria-selected="false" tabindex="-1" data-panel="deliveries">Webhook Inspector</button>
+      <button type="button" role="tab" id="tab-merchants" aria-selected="false" tabindex="-1" data-panel="merchants">Merchants</button>
+    </div>
+
+    <div role="tabpanel" aria-labelledby="tab-sessions" data-panel="sessions">
+      <div class="toolbar">
+        <select id="filter-merchant"><option value="">全部商戶</option></select>
+        <select id="filter-status">
+          <option value="">全部狀態</option>
+          <option>PENDING</option><option>AWAITING_ACTION</option><option>AUTHORIZED</option>
+          <option>SUCCEEDED</option><option>PARTIALLY_REFUNDED</option><option>REFUNDED</option>
+          <option>FAILED</option><option>EXPIRED</option><option>VOIDED</option>
+        </select>
+        <input type="search" id="filter-query" placeholder="搜尋訂單號 / Session ID" />
+        <button type="button" class="btn sm" id="btn-filter-sessions">篩選</button>
+      </div>
+      <div class="table-wrapper" tabindex="0" role="region" aria-label="付款 Sessions 清單">
+        <table>
+          <thead>
+            <tr><th>Session</th><th>Merchant / Profile</th><th>Order</th><th>Amount</th><th>Status</th><th>Actions</th></tr>
+          </thead>
+          <tbody id="sessions-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div role="tabpanel" aria-labelledby="tab-deliveries" data-panel="deliveries" hidden>
+      <div class="toolbar">
+        <select id="filter-dlv-status">
+          <option value="">全部投遞狀態</option>
+          <option>PENDING</option><option>DELIVERED</option><option>DEAD_LETTER</option>
+        </select>
+        <button type="button" class="btn sm" id="btn-filter-dlv">篩選</button>
+      </div>
+      <div class="table-wrapper" tabindex="0" role="region" aria-label="Webhook Outbox 投遞清單">
+        <table>
+          <thead>
+            <tr><th>Event</th><th>Session</th><th>Status</th><th>Attempts</th><th>HTTP</th><th>Actions</th></tr>
+          </thead>
+          <tbody id="deliveries-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div role="tabpanel" aria-labelledby="tab-merchants" data-panel="merchants" hidden>
+      <div class="toolbar">
+        <button type="button" class="btn primary sm" id="btn-open-merchant">+ 新增商戶</button>
+      </div>
+      <div class="table-wrapper" tabindex="0" role="region" aria-label="商戶清單">
+        <table>
+          <thead>
+            <tr><th>ID</th><th>Display Name</th><th>Profile</th><th>Currency</th><th>Default Webhook</th><th>Brand Color</th></tr>
+          </thead>
+          <tbody id="merchants-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Session Detail / Delivery Inspector Dialog -->
+  <dialog id="dlg-inspect" closedby="any" aria-labelledby="dlg-inspect-title">
+    <h2 id="dlg-inspect-title">明細檢視</h2>
+    <div id="dlg-inspect-body"></div>
+    <div class="dialog-actions">
+      <button type="button" class="btn" id="btn-inspect-close">關閉</button>
+    </div>
+  </dialog>
+
+  <!-- Create Test Session Playground Dialog -->
+  <dialog id="dlg-session" closedby="any" aria-labelledby="dlg-session-title">
+    <h2 id="dlg-session-title">Playground：建立測試 Session</h2>
+    <form id="form-session">
+      <div class="form-grid">
+        <label>商戶<select id="pg-merchant" required></select></label>
+        <label>Order ID<input id="pg-order-id" required /></label>
+        <label>Order Number<input id="pg-order-num" required /></label>
+        <label>金額 (minor units)<input id="pg-amount" type="number" min="0" value="1280" required /></label>
+        <label>幣別<input id="pg-currency" value="TWD" maxlength="3" required /></label>
+        <label>Capture Method<select id="pg-capture"><option value="automatic">automatic</option><option value="manual">manual</option></select></label>
+        <label>Webhook URL<input id="pg-webhook" type="url" value="http://localhost:8080/api/v1/webhooks/payment" required /></label>
+        <label>Return URL<input id="pg-return" type="url" value="http://localhost:3000/checkout/result" required /></label>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="btn" id="btn-pg-cancel">取消</button>
+        <button type="submit" class="btn primary">建立並開啟結帳頁</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Create Merchant Dialog -->
+  <dialog id="dlg-merchant" closedby="any" aria-labelledby="dlg-merchant-title">
+    <h2 id="dlg-merchant-title">新增測試商戶 (Multi-Merchant)</h2>
+    <form id="form-merchant">
+      <div class="form-grid">
+        <label>Merchant ID<input id="m-id" placeholder="demo-shop" required /></label>
+        <label>顯示名稱<input id="m-name" placeholder="Demo Shop" required /></label>
+        <label>Provider Profile<select id="m-profile"></select></label>
+        <label>預設幣別<input id="m-currency" value="TWD" maxlength="3" /></label>
+        <label>品牌主色 (#RRGGBB)<input id="m-color" value="#0e7490" pattern="^#[0-9a-fA-F]{6}$" /></label>
+        <label>預設 Webhook URL<input id="m-webhook" type="url" placeholder="http://localhost:9000/webhook" /></label>
+      </div>
+      <div id="merchant-secret-out" class="secret-box" hidden></div>
+      <div class="dialog-actions">
+        <button type="button" class="btn" id="btn-m-cancel">關閉</button>
+        <button type="submit" class="btn primary">建立商戶</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script>
+    (function () {
+      let adminKey = sessionStorage.getItem('pms_admin_key') || '';
+      let cachedMerchants = [];
+      let cachedProfiles = ['standard'];
+
+      const authBar = document.getElementById('auth-bar');
+      const dlgInspect = document.getElementById('dlg-inspect');
+      const dlgSession = document.getElementById('dlg-session');
+      const dlgMerchant = document.getElementById('dlg-merchant');
+
+      // Fallback light-dismiss for browsers without closedBy
+      if (!('closedBy' in HTMLDialogElement.prototype)) {
+        const outside = (e, d) => {
+          const r = d.getBoundingClientRect();
+          return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+        };
+        [dlgInspect, dlgSession, dlgMerchant].forEach((d) => {
+          let down = false;
+          d.addEventListener('pointerdown', (e) => { down = outside(e, d); });
+          d.addEventListener('pointerup', (e) => { if (down && outside(e, d)) d.close(); });
+        });
+      }
+      [dlgInspect, dlgSession, dlgMerchant].forEach((d) => d.addEventListener('close', () => { d.returnValue = ''; }));
+
+      async function api(path, opts = {}) {
+        const headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
+        if (adminKey) headers['X-Console-Admin-Key'] = adminKey;
+        const res = await fetch(path, Object.assign({}, opts, { headers }));
+        if (res.status === 401) {
+          authBar.hidden = false;
+          throw new Error('Unauthorized: 請輸入 CONSOLE_ADMIN_KEY');
+        }
+        const txt = await res.text();
+        let data = null;
+        try { data = JSON.parse(txt); } catch (_) {}
+        if (!res.ok) throw new Error((data && (data.detail || data.title)) || txt || res.statusText);
+        authBar.hidden = true;
+        return data;
+      }
+
+      const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+      const panels = Array.from(document.querySelectorAll('[role="tabpanel"]'));
+      function selectTab(t) {
+        tabs.forEach((x) => { const a = x === t; x.setAttribute('aria-selected', String(a)); x.tabIndex = a ? 0 : -1; });
+        panels.forEach((p) => { p.hidden = p.dataset.panel !== t.dataset.panel; });
+      }
+      tabs.forEach((t) => t.addEventListener('click', () => { selectTab(t); refresh(); }));
+
+      function pillClass(st) {
+        if (['SUCCEEDED', 'DELIVERED'].includes(st)) return 'pill ok';
+        if (['FAILED', 'EXPIRED', 'VOIDED', 'DEAD_LETTER'].includes(st)) return 'pill err';
+        return 'pill warn';
+      }
+
+      async function refresh() {
+        try {
+          const ov = await api('/api/v1/console/overview');
+          cachedProfiles = ov.providers || ['standard'];
+          document.getElementById('meta-line').textContent = 'Storage: ' + ov.storageDriver + ' · Providers: ' + cachedProfiles.join(', ');
+          document.getElementById('kpi-merchants').textContent = ov.stats.totalMerchants;
+          document.getElementById('kpi-sessions').textContent = ov.stats.totalSessions;
+          document.getElementById('kpi-delivered').textContent = ov.stats.deliveredDeliveries;
+          document.getElementById('kpi-pending').textContent = ov.stats.pendingDeliveries;
+          document.getElementById('kpi-dlq').textContent = ov.stats.deadLetterCount;
+
+          cachedMerchants = await api('/api/v1/console/merchants');
+          const mSel = document.getElementById('filter-merchant');
+          const prevM = mSel.value;
+          mSel.innerHTML = '<option value="">全部商戶</option>';
+          const pgM = document.getElementById('pg-merchant');
+          pgM.innerHTML = '';
+          cachedMerchants.forEach((m) => {
+            const o1 = document.createElement('option'); o1.value = m.id; o1.textContent = m.id + ' (' + m.displayName + ')'; mSel.append(o1);
+            const o2 = document.createElement('option'); o2.value = m.id; o2.textContent = m.id + ' · ' + m.providerProfile; pgM.append(o2);
+          });
+          mSel.value = prevM;
+
+          const pSel = document.getElementById('m-profile');
+          pSel.innerHTML = '';
+          cachedProfiles.forEach((p) => { const o = document.createElement('option'); o.value = p; o.textContent = p; pSel.append(o); });
+
+          await Promise.all([loadSessions(), loadDeliveries(), renderMerchants()]);
+        } catch (err) {
+          document.getElementById('meta-line').textContent = err.message;
+        }
+      }
+
+      async function loadSessions() {
+        const qs = new URLSearchParams();
+        const mid = document.getElementById('filter-merchant').value;
+        const st = document.getElementById('filter-status').value;
+        const q = document.getElementById('filter-query').value;
+        if (mid) qs.set('merchantId', mid);
+        if (st) qs.set('status', st);
+        if (q) qs.set('orderQuery', q);
+        const data = await api('/api/v1/console/sessions?' + qs.toString());
+        const tb = document.getElementById('sessions-tbody');
+        tb.innerHTML = '';
+        (data.items || []).forEach((s) => {
+          const tr = document.createElement('tr');
+          const th = document.createElement('th'); th.className = 'mono'; th.textContent = s.sessionId;
+          const tdM = document.createElement('td'); tdM.dataset.label = 'Merchant'; tdM.textContent = s.merchantId + ' / ' + s.providerProfile;
+          const tdO = document.createElement('td'); tdO.dataset.label = 'Order'; tdO.textContent = s.orderNumber + ' (' + s.orderId + ')';
+          const tdA = document.createElement('td'); tdA.dataset.label = 'Amount'; tdA.textContent = s.amount.currency + ' ' + s.amount.amountMinor;
+          const tdS = document.createElement('td'); tdS.dataset.label = 'Status';
+          const sp = document.createElement('span'); sp.className = pillClass(s.status); sp.textContent = s.status; tdS.append(sp);
+          const tdAct = document.createElement('td'); tdAct.dataset.label = 'Actions';
+          const link = document.createElement('a'); link.href = '/checkout/' + encodeURIComponent(s.sessionId); link.target = '_blank'; link.className = 'btn sm'; link.style.textDecoration = 'none'; link.textContent = '結帳頁';
+          const btnInsp = document.createElement('button'); btnInsp.type = 'button'; btnInsp.className = 'btn sm'; btnInsp.textContent = '檢視'; btnInsp.style.marginLeft = '0.35rem';
+          btnInsp.addEventListener('click', () => inspectSession(s.sessionId));
+          tdAct.append(link, btnInsp);
+          tr.append(th, tdM, tdO, tdA, tdS, tdAct);
+          tb.append(tr);
+        });
+      }
+
+      async function loadDeliveries() {
+        const qs = new URLSearchParams();
+        const st = document.getElementById('filter-dlv-status').value;
+        if (st) qs.set('status', st);
+        const data = await api('/api/v1/console/deliveries?' + qs.toString());
+        const tb = document.getElementById('deliveries-tbody');
+        tb.innerHTML = '';
+        (data.items || []).forEach((d) => {
+          const tr = document.createElement('tr');
+          const th = document.createElement('th'); th.textContent = d.eventType + ' (' + d.eventId.slice(0, 12) + '…)';
+          const tdS = document.createElement('td'); tdS.dataset.label = 'Session'; tdS.className = 'mono'; tdS.textContent = d.sessionId;
+          const tdSt = document.createElement('td'); tdSt.dataset.label = 'Status';
+          const sp = document.createElement('span'); sp.className = pillClass(d.status); sp.textContent = d.status; tdSt.append(sp);
+          const tdAt = document.createElement('td'); tdAt.dataset.label = 'Attempts'; tdAt.textContent = d.attempts + '/' + d.maxAttempts;
+          const tdH = document.createElement('td'); tdH.dataset.label = 'HTTP'; tdH.textContent = d.lastHttpStatus || '-';
+          const tdAct = document.createElement('td'); tdAct.dataset.label = 'Actions';
+          const btnView = document.createElement('button'); btnView.type = 'button'; btnView.className = 'btn sm'; btnView.textContent = 'Payload';
+          btnView.addEventListener('click', () => inspectDelivery(d));
+          const btnRep = document.createElement('button'); btnRep.type = 'button'; btnRep.className = 'btn sm primary'; btnRep.style.marginLeft = '0.35rem'; btnRep.textContent = 'Replay';
+          btnRep.addEventListener('click', async () => {
+            await api('/api/v1/console/deliveries/' + encodeURIComponent(d.id) + '/replay', { method: 'POST' });
+            refresh();
+          });
+          tdAct.append(btnView, btnRep);
+          tr.append(th, tdS, tdSt, tdAt, tdH, tdAct);
+          tb.append(tr);
+        });
+      }
+
+      function renderMerchants() {
+        const tb = document.getElementById('merchants-tbody');
+        tb.innerHTML = '';
+        cachedMerchants.forEach((m) => {
+          const tr = document.createElement('tr');
+          const th = document.createElement('th'); th.className = 'mono'; th.textContent = m.id;
+          const tdN = document.createElement('td'); tdN.dataset.label = 'Name'; tdN.textContent = m.displayName;
+          const tdP = document.createElement('td'); tdP.dataset.label = 'Profile'; tdP.textContent = m.providerProfile;
+          const tdC = document.createElement('td'); tdC.dataset.label = 'Currency'; tdC.textContent = m.defaultCurrency;
+          const tdW = document.createElement('td'); tdW.dataset.label = 'Webhook'; tdW.textContent = m.defaultWebhookUrl || '-';
+          const tdB = document.createElement('td'); tdB.dataset.label = 'Brand'; tdB.textContent = (m.branding && m.branding.accentColor) || '#0e7490';
+          tr.append(th, tdN, tdP, tdC, tdW, tdB);
+          tb.append(tr);
+        });
+      }
+
+      async function inspectSession(sessionId) {
+        const detail = await api('/api/v1/console/sessions/' + encodeURIComponent(sessionId));
+        document.getElementById('dlg-inspect-title').textContent = 'Session ' + sessionId;
+        const body = document.getElementById('dlg-inspect-body');
+        body.innerHTML = '';
+        const pre = document.createElement('pre');
+        pre.textContent = JSON.stringify(detail, null, 2);
+        body.append(pre);
+        dlgInspect.showModal();
+      }
+
+      async function inspectDelivery(dlv) {
+        document.getElementById('dlg-inspect-title').textContent = 'Delivery ' + dlv.id;
+        const body = document.getElementById('dlg-inspect-body');
+        body.innerHTML = '';
+        let decoded = dlv.payload;
+        try { decoded = JSON.stringify(JSON.parse(atob(dlv.payload)), null, 2); } catch (_) {
+          try { decoded = atob(dlv.payload); } catch (__) {}
+        }
+        const h3p = document.createElement('strong'); h3p.textContent = 'Raw Payload';
+        const preP = document.createElement('pre'); preP.textContent = decoded;
+        const h3a = document.createElement('strong'); h3a.textContent = 'Attempts';
+        const atts = await api('/api/v1/console/deliveries/' + encodeURIComponent(dlv.id) + '/attempts');
+        const preA = document.createElement('pre'); preA.textContent = JSON.stringify(atts, null, 2);
+        body.append(h3p, preP, h3a, preA);
+        dlgInspect.showModal();
+      }
+
+      document.getElementById('btn-inspect-close').addEventListener('click', () => dlgInspect.close());
+      document.getElementById('btn-refresh').addEventListener('click', refresh);
+      document.getElementById('btn-filter-sessions').addEventListener('click', loadSessions);
+      document.getElementById('btn-filter-dlv').addEventListener('click', loadDeliveries);
+      document.getElementById('btn-save-key').addEventListener('click', () => {
+        adminKey = document.getElementById('admin-key-input').value.trim();
+        sessionStorage.setItem('pms_admin_key', adminKey);
+        refresh();
+      });
+
+      document.getElementById('btn-open-playground').addEventListener('click', () => {
+        const suffix = Date.now().toString().slice(-6);
+        document.getElementById('pg-order-id').value = 'ord_demo_' + suffix;
+        document.getElementById('pg-order-num').value = 'ORD-DEMO-' + suffix;
+        dlgSession.showModal();
+      });
+      document.getElementById('btn-pg-cancel').addEventListener('click', () => dlgSession.close());
+      document.getElementById('form-session').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const created = await api('/api/v1/console/sessions', {
+          method: 'POST',
+          body: JSON.stringify({
+            merchantId: document.getElementById('pg-merchant').value,
+            orderId: document.getElementById('pg-order-id').value,
+            orderNumber: document.getElementById('pg-order-num').value,
+            amount: { amountMinor: parseInt(document.getElementById('pg-amount').value, 10), currency: document.getElementById('pg-currency').value },
+            captureMethod: document.getElementById('pg-capture').value,
+            webhookUrl: document.getElementById('pg-webhook').value,
+            returnUrl: document.getElementById('pg-return').value,
+          }),
+        });
+        dlgSession.close();
+        window.open(created.checkoutUrl, '_blank');
+        refresh();
+      });
+
+      document.getElementById('btn-open-merchant').addEventListener('click', () => {
+        document.getElementById('merchant-secret-out').hidden = true;
+        dlgMerchant.showModal();
+      });
+      document.getElementById('btn-m-cancel').addEventListener('click', () => dlgMerchant.close());
+      document.getElementById('form-merchant').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const res = await api('/api/v1/console/merchants', {
+          method: 'POST',
+          body: JSON.stringify({
+            id: document.getElementById('m-id').value,
+            displayName: document.getElementById('m-name').value,
+            providerProfile: document.getElementById('m-profile').value,
+            defaultCurrency: document.getElementById('m-currency').value,
+            defaultWebhookUrl: document.getElementById('m-webhook').value,
+            branding: { accentColor: document.getElementById('m-color').value },
+          }),
+        });
+        const out = document.getElementById('merchant-secret-out');
+        out.hidden = false;
+        out.textContent = '已建立商戶！請妥善保存金鑰：API Key = ' + res.apiKey + ' | Webhook Secret = ' + res.webhookSecret;
+        refresh();
+      });
+
+      refresh();
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,63 @@
+name: payment-mock-service
+
+services:
+  payment-mock:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: payment-mock-service
+    restart: unless-stopped
+    environment:
+      PORT: "8081"
+      PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-http://localhost:8081}"
+      STORAGE_DRIVER: "${STORAGE_DRIVER:-sqlite}"
+      SQLITE_PATH: "/data/payment-mock.db"
+      MERCHANT_API_KEY: "${MERCHANT_API_KEY:-dev-merchant-api-key}"
+      WEBHOOK_SECRET: "${WEBHOOK_SECRET:-dev-webhook-hmac-secret}"
+      CONSOLE_ADMIN_KEY: "${CONSOLE_ADMIN_KEY:-}"
+    ports:
+      - "${PORT:-8081}:8081"
+    volumes:
+      - sqlite_data:/data
+
+  postgres:
+    profiles: ["postgres"]
+    image: postgres:16-alpine
+    container_name: payment-mock-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-mockpay}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mockpay_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-payment_mock}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-mockpay} -d ${POSTGRES_DB:-payment_mock}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  payment-mock-pg:
+    profiles: ["postgres"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: payment-mock-service-pg
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PORT: "8081"
+      PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-http://localhost:8081}"
+      DATABASE_URL: "postgres://${POSTGRES_USER:-mockpay}:${POSTGRES_PASSWORD:-mockpay_dev_password}@postgres:5432/${POSTGRES_DB:-payment_mock}?sslmode=disable"
+      MERCHANT_API_KEY: "${MERCHANT_API_KEY:-dev-merchant-api-key}"
+      WEBHOOK_SECRET: "${WEBHOOK_SECRET:-dev-webhook-hmac-secret}"
+    ports:
+      - "${PORT:-8081}:8081"
+
+volumes:
+  sqlite_data:
+  postgres_data:

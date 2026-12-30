@@ -1,0 +1,531 @@
+openapi: 3.1.0
+info:
+  title: Payment Mock Service API
+  version: 0.1.0
+  summary: Standalone, reusable, and extensible mock payment microservice (Go 1.27.5 + Echo v4)
+  description: |
+    100% backward compatible with `commerce-backend` / `commerce-docs-hub` `payment-mock.openapi.yaml` v1 contract,
+    extended with multi-merchant isolation, auth/capture/void, partial refunds, async ATM/CVS instructions,
+    fault injection, durable webhook outbox inspection/replay, pluggable provider profiles, and a developer console.
+servers:
+  - url: http://localhost:8081
+    description: Local development server
+tags:
+  - name: System
+  - name: Merchant Sessions
+  - name: Merchant Refunds
+  - name: Simulator UI & Controls
+  - name: Provider Profiles
+  - name: Developer Console
+paths:
+  /healthz:
+    get:
+      tags: [System]
+      summary: Liveness probe
+      responses:
+        '200':
+          description: Healthy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+
+  /readyz:
+    get:
+      tags: [System]
+      summary: Readiness probe (checks active storage driver)
+      responses:
+        '200':
+          description: Ready
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+        '503':
+          description: Degraded storage connectivity
+
+  /api/v1/sessions:
+    post:
+      tags: [Merchant Sessions]
+      summary: Create a payment session (v1 compatible + optional extensions)
+      security:
+        - MerchantApiKey: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSessionRequest'
+      responses:
+        '201':
+          description: Session created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentSession'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    get:
+      tags: [Merchant Sessions]
+      summary: List sessions owned by the authenticated merchant
+      security:
+        - MerchantApiKey: []
+      parameters:
+        - { name: status, in: query, schema: { type: string } }
+        - { name: orderQuery, in: query, schema: { type: string } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: pageSize, in: query, schema: { type: integer, default: 20 } }
+      responses:
+        '200':
+          description: Paginated sessions
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListSessionsResponse'
+
+  /api/v1/sessions/{sessionId}:
+    get:
+      tags: [Merchant Sessions]
+      summary: Get session status, refunds, and webhook attempts
+      security:
+        - MerchantApiKey: []
+      parameters:
+        - { name: sessionId, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Session details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentSession'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/sessions/{sessionId}/capture:
+    post:
+      tags: [Merchant Sessions]
+      summary: Capture an AUTHORIZED session (full or partial)
+      security:
+        - MerchantApiKey: []
+      parameters:
+        - { name: sessionId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                amount:
+                  $ref: '#/components/schemas/Money'
+      responses:
+        '200':
+          description: Captured session
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentSession'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/sessions/{sessionId}/void:
+    post:
+      tags: [Merchant Sessions]
+      summary: Void an AUTHORIZED session before capture
+      security:
+        - MerchantApiKey: []
+      parameters:
+        - { name: sessionId, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Voided session
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentSession'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/refunds:
+    post:
+      tags: [Merchant Refunds]
+      summary: Create a full or partial refund (v1 compatible)
+      security:
+        - MerchantApiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRefundRequest'
+      responses:
+        '202':
+          description: Refund recorded and webhook enqueued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RefundRecord'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /checkout/{sessionId}:
+    get:
+      tags: [Simulator UI & Controls]
+      summary: Brandable interactive mock checkout HTML page
+      parameters:
+        - { name: sessionId, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Interactive HTML checkout simulator
+          content:
+            text/html:
+              schema: { type: string }
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/sessions/{sessionId}/simulate:
+    post:
+      tags: [Simulator UI & Controls]
+      summary: Trigger a mock payment outcome and enqueue signed webhooks
+      parameters:
+        - { name: sessionId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SimulatePaymentRequest'
+      responses:
+        '200':
+          description: Outcome triggered
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimulatePaymentResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /providers/stripe-compat/v1/checkout/sessions:
+    post:
+      tags: [Provider Profiles]
+      summary: Stripe-compatible checkout session adapter (demonstration profile)
+      security:
+        - MerchantApiKey: []
+      responses:
+        '201':
+          description: Stripe-shaped checkout.session object
+
+  /console:
+    get:
+      tags: [Developer Console]
+      summary: Embedded Developer Inspector Console UI
+      responses:
+        '200':
+          description: HTML Console UI
+          content:
+            text/html:
+              schema: { type: string }
+
+  /api/v1/console/overview:
+    get:
+      tags: [Developer Console]
+      summary: Storage driver, registered providers, and KPI overview
+      security:
+        - ConsoleAdminKey: []
+      responses:
+        '200':
+          description: Overview payload
+
+  /api/v1/console/sessions:
+    get:
+      tags: [Developer Console]
+      summary: Cross-merchant session list
+      security:
+        - ConsoleAdminKey: []
+      responses:
+        '200':
+          description: Paginated sessions
+    post:
+      tags: [Developer Console]
+      summary: Playground create session
+      security:
+        - ConsoleAdminKey: []
+      responses:
+        '201':
+          description: Created session
+
+  /api/v1/console/sessions/{sessionId}:
+    get:
+      tags: [Developer Console]
+      summary: Full session detail with deliveries and attempts
+      security:
+        - ConsoleAdminKey: []
+      responses:
+        '200':
+          description: Session detail
+
+  /api/v1/console/deliveries:
+    get:
+      tags: [Developer Console]
+      summary: List durable webhook outbox deliveries
+      security:
+        - ConsoleAdminKey: []
+      responses:
+        '200':
+          description: Paginated deliveries
+
+  /api/v1/console/deliveries/{deliveryId}/attempts:
+    get:
+      tags: [Developer Console]
+      summary: Inspect all HTTP attempts for a delivery
+      security:
+        - ConsoleAdminKey: []
+      responses:
+        '200':
+          description: List of attempts
+
+  /api/v1/console/deliveries/{deliveryId}/replay:
+    post:
+      tags: [Developer Console]
+      summary: Re-enqueue a historical webhook delivery with fresh signature
+      security:
+        - ConsoleAdminKey: []
+      responses:
+        '202':
+          description: Replay delivery queued
+
+  /api/v1/console/merchants:
+    get:
+      tags: [Developer Console]
+      summary: List configured merchants (credentials redacted)
+      security:
+        - ConsoleAdminKey: []
+      responses:
+        '200':
+          description: List of merchants
+    post:
+      tags: [Developer Console]
+      summary: Register a new merchant at runtime
+      security:
+        - ConsoleAdminKey: []
+      responses:
+        '201':
+          description: Created merchant with one-time API key & webhook secret
+
+components:
+  securitySchemes:
+    MerchantApiKey:
+      type: apiKey
+      in: header
+      name: X-Merchant-Api-Key
+    ConsoleAdminKey:
+      type: apiKey
+      in: header
+      name: X-Console-Admin-Key
+      description: Optional; required only when CONSOLE_ADMIN_KEY is configured.
+
+  responses:
+    Unauthorized:
+      description: Missing or invalid credentials
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetail' }
+    NotFound:
+      description: Resource not found
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetail' }
+    Conflict:
+      description: State or balance conflict
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetail' }
+    ValidationError:
+      description: Request validation error
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetail' }
+
+  schemas:
+    HealthStatus:
+      type: object
+      required: [status, service, version]
+      properties:
+        status: { type: string }
+        service: { type: string }
+        version: { type: string }
+        checks:
+          type: object
+          additionalProperties: { type: string }
+
+    ProblemDetail:
+      type: object
+      required: [type, title, status, detail]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string }
+        traceId: { type: string }
+
+    Money:
+      type: object
+      required: [amountMinor, currency]
+      properties:
+        amountMinor: { type: integer, format: int64, example: 1280 }
+        currency: { type: string, example: TWD }
+
+    FaultConfig:
+      type: object
+      properties:
+        webhookDelayMs: { type: integer, minimum: 0 }
+        corruptSignature: { type: boolean }
+        duplicateDeliveryCount: { type: integer, minimum: 1, maximum: 5 }
+        autoOutcome: { type: string }
+        autoOutcomeDelayMs: { type: integer, minimum: 0 }
+
+    CreateSessionRequest:
+      type: object
+      required: [orderId, orderNumber, amount]
+      properties:
+        orderId: { type: string, description: "Any non-empty string (UUID, ULID, numeric, prefixed ID)" }
+        orderNumber: { type: string }
+        amount: { $ref: '#/components/schemas/Money' }
+        webhookUrl: { type: string, format: uri }
+        returnUrl: { type: string, format: uri }
+        expiresInSeconds: { type: integer, minimum: 60, maximum: 86400, default: 900 }
+        captureMethod: { type: string, enum: [automatic, manual], default: automatic }
+        allowedPaymentMethods:
+          type: array
+          items: { type: string, enum: [card, atm, cvs, wallet] }
+        providerProfile: { type: string, default: standard }
+        customer:
+          type: object
+          properties:
+            name: { type: string }
+            email: { type: string }
+            phone: { type: string }
+        metadata:
+          type: object
+          additionalProperties: { type: string }
+        faultConfig: { $ref: '#/components/schemas/FaultConfig' }
+
+    WebhookAttempt:
+      type: object
+      required: [eventId, eventType, attemptNumber, httpStatus, deliveredAt]
+      properties:
+        eventId: { type: string }
+        eventType: { type: string }
+        attemptNumber: { type: integer }
+        httpStatus: { type: [integer, 'null'] }
+        deliveredAt: { type: string, format: date-time }
+
+    RefundRecord:
+      type: object
+      required: [refundId, sessionId, status, amount, createdAt]
+      properties:
+        refundId: { type: string }
+        sessionId: { type: string }
+        status: { type: string, enum: [PENDING, SUCCEEDED, FAILED] }
+        amount: { $ref: '#/components/schemas/Money' }
+        reason: { type: string }
+        createdAt: { type: string, format: date-time }
+
+    PaymentSession:
+      type: object
+      required: [sessionId, orderId, orderNumber, status, amount, checkoutUrl, expiresAt, createdAt]
+      properties:
+        sessionId: { type: string }
+        merchantId: { type: string }
+        providerProfile: { type: string }
+        orderId: { type: string }
+        orderNumber: { type: string }
+        status:
+          type: string
+          enum: [PENDING, AWAITING_ACTION, AUTHORIZED, SUCCEEDED, PARTIALLY_REFUNDED, REFUNDED, FAILED, EXPIRED, VOIDED]
+        amount: { $ref: '#/components/schemas/Money' }
+        capturedAmount: { $ref: '#/components/schemas/Money' }
+        refundedAmount: { $ref: '#/components/schemas/Money' }
+        captureMethod: { type: string, enum: [automatic, manual] }
+        paymentMethod: { type: string }
+        allowedPaymentMethods:
+          type: array
+          items: { type: string }
+        checkoutUrl: { type: string, format: uri }
+        returnUrl: { type: string, format: uri }
+        failureCode: { type: [string, 'null'] }
+        failureReason: { type: [string, 'null'] }
+        refunds:
+          type: array
+          items: { $ref: '#/components/schemas/RefundRecord' }
+        webhookAttempts:
+          type: array
+          items: { $ref: '#/components/schemas/WebhookAttempt' }
+        expiresAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+
+    ListSessionsResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/PaymentSession' }
+        page: { type: integer }
+        pageSize: { type: integer }
+        totalItems: { type: integer }
+
+    CreateRefundRequest:
+      type: object
+      required: [sessionId, amount, reason]
+      properties:
+        sessionId: { type: string }
+        amount: { $ref: '#/components/schemas/Money' }
+        reason: { type: string }
+        simulateFailure: { type: boolean }
+
+    SimulatePaymentRequest:
+      type: object
+      required: [action]
+      properties:
+        action:
+          type: string
+          enum:
+            - succeed
+            - authorize
+            - fail_insufficient_funds
+            - fail_3ds
+            - fail_custom
+            - expire
+            - replay_webhook
+            - issue_virtual_account
+            - issue_cvs_code
+            - complete_async_payment
+        paymentMethod: { type: string, enum: [card, atm, cvs, wallet] }
+        failureCode: { type: string }
+        failureReason: { type: string }
+        delayMs: { type: integer, minimum: 0 }
+        corruptSignature: { type: boolean }
+        duplicateDeliveryCount: { type: integer, minimum: 1, maximum: 5 }
+
+    SimulatePaymentResponse:
+      type: object
+      required: [session, triggeredEventType, redirectUrl]
+      properties:
+        session: { $ref: '#/components/schemas/PaymentSession' }
+        triggeredEventType: { type: string }
+        redirectUrl: { type: string, format: uri }

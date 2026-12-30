@@ -1,0 +1,49 @@
+# Multi-Merchant configuration example for payment-mock-service.
+# Copy this file and pass its path via MERCHANTS_CONFIG.
+merchants:
+  - id: default
+    displayName: "Demo Commerce Store"
+    apiKey: "dev-merchant-api-key"
+    webhookSecret: "dev-webhook-hmac-secret"
+    defaultWebhookUrl: "http://localhost:8080/api/v1/webhooks/payment"
+    defaultReturnUrl: "http://localhost:3000/checkout/result"
+    defaultCurrency: "TWD"
+    providerProfile: "standard"
+    isActive: true
+    branding:
+      displayName: "Demo Commerce"
+      accentColor: "#0e7490"
+      logoUrl: ""
+      footerNote: "僅供開發與 Demo 測試使用"
+    faultConfig:
+      webhookDelayMs: 0
+      corruptSignature: false
+      duplicateDeliveryCount: 1
+
+  - id: manual-capture-demo
+    displayName: "Hotel Booking Demo (Manual Capture)"
+    apiKey: "hotel-demo-api-key"
+    webhookSecret: "hotel-demo-webhook-secret"
+    defaultWebhookUrl: "http://localhost:8082/webhooks/payment"
+    defaultReturnUrl: "http://localhost:3001/bookings/result"
+    defaultCurrency: "TWD"
+    providerProfile: "standard"
+    isActive: true
+    branding:
+      displayName: "Nordic Stay"
+      accentColor: "#4f46e5"
+      footerNote: "預授權與分次請款 Demo"
+
+  - id: stripe-demo
+    displayName: "SaaS Billing Demo (Stripe-Compat)"
+    apiKey: "stripe-demo-api-key"
+    webhookSecret: "whsec_demo_stripe_compat"
+    defaultWebhookUrl: "http://localhost:8083/webhooks/stripe"
+    defaultReturnUrl: "http://localhost:3002/billing/success"
+    defaultCurrency: "USD"
+    providerProfile: "stripe-compat"
+    isActive: true
+    branding:
+      displayName: "CloudFlow SaaS"
+      accentColor: "#635bff"
+      footerNote: "Stripe-Compat Provider Profile Demo"

@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: payment_mock_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d payment_mock_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Go 1.27.5
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.5"
+
+      - name: Run go vet
+        run: go vet ./...
+
+      - name: Verify zero external dependencies in pkg/mockpay
+        run: |
+          IMPORTS=$(go list -f '{{range .Imports}}{{.}}{{"\n"}}{{end}}' ./pkg/mockpay)
+          if echo "$IMPORTS" | grep -q '\.'; then
+            echo "pkg/mockpay must only import stdlib, found:"
+            echo "$IMPORTS"
+            exit 1
+          fi
+
+      - name: Run unit, conformance (memory/sqlite/postgres), and integration tests
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/payment_mock_test?sslmode=disable
+        run: go test -race -v ./...
+
+      - name: Build static binary
+        run: CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/payment-mock-service ./cmd/server
+
+  docker:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify Docker image build
+        run: docker build -t payment-mock-service:ci .
