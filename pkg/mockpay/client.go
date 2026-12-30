@@ -217,6 +217,85 @@ func (c *Client) VerifyAndParseWebhook(rawBody []byte, headers map[string]string
 	return evt, nil
 }
 
+// CreatePayout creates an outbound payout (withdrawal) via POST /api/v1/payouts.
+func (c *Client) CreatePayout(ctx context.Context, req CreatePayoutRequest, opts ...RequestOption) (Payout, error) {
+	var out Payout
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/payouts", true, req, &out, http.StatusCreated, opts...); err != nil {
+		return Payout{}, err
+	}
+	return out, nil
+}
+
+// GetPayout retrieves a payout owned by the authenticated merchant.
+func (c *Client) GetPayout(ctx context.Context, payoutID string) (Payout, error) {
+	var out Payout
+	if err := c.doJSON(ctx, http.MethodGet, "/api/v1/payouts/"+url.PathEscape(payoutID), true, nil, &out, http.StatusOK); err != nil {
+		return Payout{}, err
+	}
+	return out, nil
+}
+
+// ListPayouts retrieves paginated payouts owned by the authenticated merchant.
+func (c *Client) ListPayouts(ctx context.Context, status, referenceQuery string, page, pageSize int) (ListPayoutsResponse, error) {
+	q := url.Values{}
+	if status != "" {
+		q.Set("status", status)
+	}
+	if referenceQuery != "" {
+		q.Set("referenceQuery", referenceQuery)
+	}
+	if page > 0 {
+		q.Set("page", strconv.Itoa(page))
+	}
+	if pageSize > 0 {
+		q.Set("pageSize", strconv.Itoa(pageSize))
+	}
+	path := "/api/v1/payouts"
+	if encoded := q.Encode(); encoded != "" {
+		path += "?" + encoded
+	}
+	var out ListPayoutsResponse
+	if err := c.doJSON(ctx, http.MethodGet, path, true, nil, &out, http.StatusOK); err != nil {
+		return ListPayoutsResponse{}, err
+	}
+	return out, nil
+}
+
+// SimulatePayout triggers a simulated payout state transition via POST /api/v1/payouts/:payoutId/simulate.
+func (c *Client) SimulatePayout(ctx context.Context, payoutID string, req SimulatePayoutRequest) (SimulatePayoutResponse, error) {
+	var out SimulatePayoutResponse
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/payouts/"+url.PathEscape(payoutID)+"/simulate", false, req, &out, http.StatusOK); err != nil {
+		return SimulatePayoutResponse{}, err
+	}
+	return out, nil
+}
+
+// VerifyAndParsePayoutWebhook verifies standard HMAC-SHA256 headers and decodes a payout webhook payload.
+func (c *Client) VerifyAndParsePayoutWebhook(rawBody []byte, headers map[string]string) (PayoutWebhookEvent, error) {
+	sigHeader := headerLookup(headers, HeaderSignature)
+	eventIDHeader := headerLookup(headers, HeaderEventID)
+	if eventIDHeader == "" {
+		return PayoutWebhookEvent{}, errors.New("missing X-Payment-Event-Id header")
+	}
+	if err := VerifySignature(c.webhookSecret, sigHeader, rawBody, c.now(), c.maxSkew); err != nil {
+		return PayoutWebhookEvent{}, err
+	}
+
+	var evt PayoutWebhookEvent
+	if err := json.Unmarshal(rawBody, &evt); err != nil {
+		return PayoutWebhookEvent{}, fmt.Errorf("decode payout webhook payload: %w", err)
+	}
+	if evt.EventID == "" {
+		evt.EventID = eventIDHeader
+	} else if evt.EventID != eventIDHeader {
+		return PayoutWebhookEvent{}, errors.New("event id header does not match payload")
+	}
+	if evt.PayoutID == "" || evt.ReferenceID == "" || evt.EventType == "" {
+		return PayoutWebhookEvent{}, errors.New("missing required payout webhook event fields")
+	}
+	return evt, nil
+}
+
 func (c *Client) doJSON(ctx context.Context, method, path string, auth bool, body any, dst any, wantStatus int, opts ...RequestOption) error {
 	var reader io.Reader
 	if body != nil {

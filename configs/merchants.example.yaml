@@ -47,3 +47,22 @@ merchants:
       displayName: "CloudFlow SaaS"
       accentColor: "#635bff"
       footerNote: "Stripe-Compat Provider Profile Demo"
+
+  - id: bustabit
+    displayName: "Bustabit Demo Casino"
+    apiKey: "bustabit-demo-api-key"
+    webhookSecret: "bustabit-demo-webhook-secret"
+    defaultWebhookUrl: "http://localhost:8080/api/v1/webhooks/payment"
+    defaultReturnUrl: "http://localhost:5173/?wallet=return"
+    defaultCurrency: "USD"
+    providerProfile: "standard"
+    isActive: true
+    branding:
+      displayName: "Bustabit Demo"
+      accentColor: "#10b981"
+      logoUrl: ""
+      footerNote: "虛擬代幣模擬環境，僅供技術展示使用"
+    faultConfig:
+      webhookDelayMs: 0
+      corruptSignature: false
+      duplicateDeliveryCount: 1

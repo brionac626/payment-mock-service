@@ -1012,6 +1012,7 @@ func (s *Service) ReplayDelivery(ctx context.Context, deliveryID string) (domain
 	cloned := domain.WebhookDelivery{
 		ID:               domain.NewPrefixedID("dlv_"),
 		SessionID:        orig.SessionID,
+		PayoutID:         orig.PayoutID,
 		MerchantID:       orig.MerchantID,
 		ProviderProfile:  orig.ProviderProfile,
 		EventID:          orig.EventID,

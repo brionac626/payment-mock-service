@@ -27,9 +27,13 @@ func (p *Profile) Name() string { return ProfileName }
 type wirePayload struct {
 	EventID            string                     `json:"eventId"`
 	EventType          string                     `json:"eventType"`
-	SessionID          string                     `json:"sessionId"`
+	SessionID          string                     `json:"sessionId,omitempty"`
+	PayoutID           string                     `json:"payoutId,omitempty"`
+	ReferenceID        string                     `json:"referenceId,omitempty"`
+	OrderNumber        string                     `json:"orderNumber,omitempty"`
+	Destination        *domain.PayoutDestination  `json:"destination,omitempty"`
 	MerchantID         string                     `json:"merchantId,omitempty"`
-	OrderID            string                     `json:"orderId"`
+	OrderID            string                     `json:"orderId,omitempty"`
 	Amount             domain.Money               `json:"amount"`
 	PaymentMethod      domain.PaymentMethod       `json:"paymentMethod,omitempty"`
 	FailureCode        *string                    `json:"failureCode,omitempty"`
@@ -49,6 +53,10 @@ func (p *Profile) BuildWebhookBody(_ domain.Merchant, event domain.CanonicalEven
 		EventID:            event.EventID,
 		EventType:          event.EventType,
 		SessionID:          event.SessionID,
+		PayoutID:           event.PayoutID,
+		ReferenceID:        event.ReferenceID,
+		OrderNumber:        event.OrderNumber,
+		Destination:        event.Destination,
 		MerchantID:         event.MerchantID,
 		OrderID:            event.OrderID,
 		Amount:             event.Amount,

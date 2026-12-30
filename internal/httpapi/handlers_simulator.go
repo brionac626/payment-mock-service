@@ -18,6 +18,7 @@ var checkoutTmpl = template.Must(template.New("checkout").Parse(ui.CheckoutHTML)
 func (h *handler) registerSimulatorRoutes(e *echo.Echo) {
 	e.GET("/checkout/:sessionId", h.renderCheckoutPage)
 	e.POST("/api/v1/sessions/:sessionId/simulate", h.simulate)
+	e.POST("/api/v1/payouts/:payoutId/simulate", h.simulatePayout)
 }
 
 func (h *handler) simulate(c echo.Context) error {
@@ -28,6 +29,25 @@ func (h *handler) simulate(c echo.Context) error {
 	resp, err := h.svc.Simulate(c.Request().Context(), c.Param("sessionId"), service.SimulateInput{
 		Action:                 req.Action,
 		PaymentMethod:          domain.PaymentMethod(req.PaymentMethod),
+		FailureCode:            req.FailureCode,
+		FailureReason:          req.FailureReason,
+		DelayMs:                req.DelayMs,
+		CorruptSignature:       req.CorruptSignature,
+		DuplicateDeliveryCount: req.DuplicateDeliveryCount,
+	})
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, resp)
+}
+
+func (h *handler) simulatePayout(c echo.Context) error {
+	var req mockpay.SimulatePayoutRequest
+	if err := c.Bind(&req); err != nil {
+		return service.ValidationError("請求 JSON 格式不正確")
+	}
+	resp, err := h.svc.SimulatePayout(c.Request().Context(), c.Param("payoutId"), service.SimulatePayoutInput{
+		Action:                 req.Action,
 		FailureCode:            req.FailureCode,
 		FailureReason:          req.FailureReason,
 		DelayMs:                req.DelayMs,

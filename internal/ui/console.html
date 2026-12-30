@@ -172,6 +172,7 @@
     <section class="kpis" aria-label="總覽指標">
       <div class="kpi"><div class="kpi-label">商戶數</div><div class="kpi-value" id="kpi-merchants">0</div></div>
       <div class="kpi"><div class="kpi-label">付款 Sessions</div><div class="kpi-value" id="kpi-sessions">0</div></div>
+      <div class="kpi"><div class="kpi-label">出金 Payouts</div><div class="kpi-value" id="kpi-payouts">0</div></div>
       <div class="kpi"><div class="kpi-label">已送達 Webhooks</div><div class="kpi-value" id="kpi-delivered">0</div></div>
       <div class="kpi"><div class="kpi-label">待派發 / 重試</div><div class="kpi-value" id="kpi-pending">0</div></div>
       <div class="kpi"><div class="kpi-label">Dead Letter</div><div class="kpi-value" id="kpi-dlq">0</div></div>
@@ -179,6 +180,7 @@
 
     <div class="tablist" role="tablist" aria-label="控制台功能">
       <button type="button" role="tab" id="tab-sessions" aria-selected="true" tabindex="0" data-panel="sessions">Sessions</button>
+      <button type="button" role="tab" id="tab-payouts" aria-selected="false" tabindex="-1" data-panel="payouts">Payouts</button>
       <button type="button" role="tab" id="tab-deliveries" aria-selected="false" tabindex="-1" data-panel="deliveries">Webhook Inspector</button>
       <button type="button" role="tab" id="tab-merchants" aria-selected="false" tabindex="-1" data-panel="merchants">Merchants</button>
     </div>
@@ -205,6 +207,27 @@
       </div>
     </div>
 
+    <div role="tabpanel" aria-labelledby="tab-payouts" data-panel="payouts" hidden>
+      <div class="toolbar">
+        <select id="filter-po-merchant"><option value="">全部商戶</option></select>
+        <select id="filter-po-status">
+          <option value="">全部狀態</option>
+          <option>PENDING</option><option>PROCESSING</option><option>SUCCEEDED</option><option>FAILED</option>
+        </select>
+        <input type="search" id="filter-po-query" placeholder="搜尋參考號 / Payout ID" />
+        <button type="button" class="btn sm" id="btn-filter-payouts">篩選</button>
+        <button type="button" class="btn primary sm" id="btn-open-payout">+ 建立測試 Payout</button>
+      </div>
+      <div class="table-wrapper" tabindex="0" role="region" aria-label="出金 Payouts 清單">
+        <table>
+          <thead>
+            <tr><th>Payout</th><th>Merchant</th><th>Reference</th><th>Amount</th><th>Destination</th><th>Status</th><th>Actions</th></tr>
+          </thead>
+          <tbody id="payouts-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+
     <div role="tabpanel" aria-labelledby="tab-deliveries" data-panel="deliveries" hidden>
       <div class="toolbar">
         <select id="filter-dlv-status">
@@ -216,7 +239,7 @@
       <div class="table-wrapper" tabindex="0" role="region" aria-label="Webhook Outbox 投遞清單">
         <table>
           <thead>
-            <tr><th>Event</th><th>Session</th><th>Status</th><th>Attempts</th><th>HTTP</th><th>Actions</th></tr>
+            <tr><th>Event</th><th>Resource</th><th>Status</th><th>Attempts</th><th>HTTP</th><th>Actions</th></tr>
           </thead>
           <tbody id="deliveries-tbody"></tbody>
         </table>
@@ -288,6 +311,27 @@
     </form>
   </dialog>
 
+  <!-- Create Test Payout Dialog -->
+  <dialog id="dlg-payout" closedby="any" aria-labelledby="dlg-payout-title">
+    <h2 id="dlg-payout-title">建立測試 Payout（出金）</h2>
+    <form id="form-payout">
+      <div class="form-grid">
+        <label>商戶<select id="po-merchant" required></select></label>
+        <label>Reference ID<input id="po-ref-id" required /></label>
+        <label>Order Number<input id="po-order-num" required /></label>
+        <label>金額 (minor units)<input id="po-amount" type="number" min="1" value="5000" required /></label>
+        <label>幣別<input id="po-currency" value="USD" maxlength="3" required /></label>
+        <label>Destination Type<select id="po-dest-type"><option value="bank_account">bank_account</option><option value="crypto_wallet">crypto_wallet</option></select></label>
+        <label>Destination Label<input id="po-dest-label" value="Demo Bank ****1234" required /></label>
+        <label>Webhook URL<input id="po-webhook" type="url" value="http://localhost:8080/api/v1/webhooks/payment" required /></label>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="btn" id="btn-po-cancel">取消</button>
+        <button type="submit" class="btn primary">建立 Payout</button>
+      </div>
+    </form>
+  </dialog>
+
   <script>
     (function () {
       let adminKey = sessionStorage.getItem('pms_admin_key') || '';
@@ -297,6 +341,7 @@
       const authBar = document.getElementById('auth-bar');
       const dlgInspect = document.getElementById('dlg-inspect');
       const dlgSession = document.getElementById('dlg-session');
+      const dlgPayout = document.getElementById('dlg-payout');
       const dlgMerchant = document.getElementById('dlg-merchant');
 
       // Fallback light-dismiss for browsers without closedBy
@@ -305,13 +350,13 @@
           const r = d.getBoundingClientRect();
           return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
         };
-        [dlgInspect, dlgSession, dlgMerchant].forEach((d) => {
+        [dlgInspect, dlgSession, dlgPayout, dlgMerchant].forEach((d) => {
           let down = false;
           d.addEventListener('pointerdown', (e) => { down = outside(e, d); });
           d.addEventListener('pointerup', (e) => { if (down && outside(e, d)) d.close(); });
         });
       }
-      [dlgInspect, dlgSession, dlgMerchant].forEach((d) => d.addEventListener('close', () => { d.returnValue = ''; }));
+      [dlgInspect, dlgSession, dlgPayout, dlgMerchant].forEach((d) => d.addEventListener('close', () => { d.returnValue = ''; }));
 
       async function api(path, opts = {}) {
         const headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
@@ -350,27 +395,36 @@
           document.getElementById('meta-line').textContent = 'Storage: ' + ov.storageDriver + ' · Providers: ' + cachedProfiles.join(', ');
           document.getElementById('kpi-merchants').textContent = ov.stats.totalMerchants;
           document.getElementById('kpi-sessions').textContent = ov.stats.totalSessions;
+          document.getElementById('kpi-payouts').textContent = ov.stats.totalPayouts || 0;
           document.getElementById('kpi-delivered').textContent = ov.stats.deliveredDeliveries;
           document.getElementById('kpi-pending').textContent = ov.stats.pendingDeliveries;
           document.getElementById('kpi-dlq').textContent = ov.stats.deadLetterCount;
 
           cachedMerchants = await api('/api/v1/console/merchants');
           const mSel = document.getElementById('filter-merchant');
+          const poFilterSel = document.getElementById('filter-po-merchant');
           const prevM = mSel.value;
+          const prevPoM = poFilterSel.value;
           mSel.innerHTML = '<option value="">全部商戶</option>';
+          poFilterSel.innerHTML = '<option value="">全部商戶</option>';
           const pgM = document.getElementById('pg-merchant');
+          const poM = document.getElementById('po-merchant');
           pgM.innerHTML = '';
+          poM.innerHTML = '';
           cachedMerchants.forEach((m) => {
             const o1 = document.createElement('option'); o1.value = m.id; o1.textContent = m.id + ' (' + m.displayName + ')'; mSel.append(o1);
             const o2 = document.createElement('option'); o2.value = m.id; o2.textContent = m.id + ' · ' + m.providerProfile; pgM.append(o2);
+            const o3 = document.createElement('option'); o3.value = m.id; o3.textContent = m.id + ' (' + m.displayName + ')'; poFilterSel.append(o3);
+            const o4 = document.createElement('option'); o4.value = m.id; o4.textContent = m.id + ' · ' + m.providerProfile; poM.append(o4);
           });
           mSel.value = prevM;
+          poFilterSel.value = prevPoM;
 
           const pSel = document.getElementById('m-profile');
           pSel.innerHTML = '';
           cachedProfiles.forEach((p) => { const o = document.createElement('option'); o.value = p; o.textContent = p; pSel.append(o); });
 
-          await Promise.all([loadSessions(), loadDeliveries(), renderMerchants()]);
+          await Promise.all([loadSessions(), loadPayouts(), loadDeliveries(), renderMerchants()]);
         } catch (err) {
           document.getElementById('meta-line').textContent = err.message;
         }
@@ -405,6 +459,65 @@
         });
       }
 
+      async function loadPayouts() {
+        const qs = new URLSearchParams();
+        const mid = document.getElementById('filter-po-merchant').value;
+        const st = document.getElementById('filter-po-status').value;
+        const q = document.getElementById('filter-po-query').value;
+        if (mid) qs.set('merchantId', mid);
+        if (st) qs.set('status', st);
+        if (q) qs.set('referenceQuery', q);
+        const data = await api('/api/v1/console/payouts?' + qs.toString());
+        const tb = document.getElementById('payouts-tbody');
+        tb.innerHTML = '';
+        (data.items || []).forEach((p) => {
+          const tr = document.createElement('tr');
+          const th = document.createElement('th'); th.className = 'mono'; th.textContent = p.payoutId;
+          const tdM = document.createElement('td'); tdM.dataset.label = 'Merchant'; tdM.textContent = p.merchantId + ' / ' + p.providerProfile;
+          const tdR = document.createElement('td'); tdR.dataset.label = 'Reference'; tdR.textContent = p.orderNumber + ' (' + p.referenceId + ')';
+          const tdA = document.createElement('td'); tdA.dataset.label = 'Amount'; tdA.textContent = p.amount.currency + ' ' + p.amount.amountMinor;
+          const tdD = document.createElement('td'); tdD.dataset.label = 'Destination'; tdD.textContent = (p.destination && p.destination.label) || '-';
+          const tdS = document.createElement('td'); tdS.dataset.label = 'Status';
+          const sp = document.createElement('span'); sp.className = pillClass(p.status); sp.textContent = p.status; tdS.append(sp);
+          const tdAct = document.createElement('td'); tdAct.dataset.label = 'Actions';
+
+          const addSimBtn = (label, action, primary) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = primary ? 'btn sm primary' : 'btn sm';
+            b.textContent = label;
+            b.style.marginRight = '0.3rem';
+            b.addEventListener('click', () => simulatePayout(p.payoutId, action));
+            tdAct.append(b);
+          };
+          if (p.status === 'PENDING') {
+            addSimBtn('Process', 'process', false);
+          }
+          if (p.status === 'PENDING' || p.status === 'PROCESSING') {
+            addSimBtn('Succeed', 'succeed', true);
+            addSimBtn('Fail', 'fail', false);
+          }
+          const btnInsp = document.createElement('button');
+          btnInsp.type = 'button'; btnInsp.className = 'btn sm'; btnInsp.textContent = '檢視';
+          btnInsp.addEventListener('click', () => inspectPayout(p.payoutId));
+          tdAct.append(btnInsp);
+          tr.append(th, tdM, tdR, tdA, tdD, tdS, tdAct);
+          tb.append(tr);
+        });
+      }
+
+      async function simulatePayout(payoutId, action) {
+        try {
+          await api('/api/v1/payouts/' + encodeURIComponent(payoutId) + '/simulate', {
+            method: 'POST',
+            body: JSON.stringify({ action }),
+          });
+          refresh();
+        } catch (err) {
+          alert(err.message);
+        }
+      }
+
       async function loadDeliveries() {
         const qs = new URLSearchParams();
         const st = document.getElementById('filter-dlv-status').value;
@@ -415,7 +528,7 @@
         (data.items || []).forEach((d) => {
           const tr = document.createElement('tr');
           const th = document.createElement('th'); th.textContent = d.eventType + ' (' + d.eventId.slice(0, 12) + '…)';
-          const tdS = document.createElement('td'); tdS.dataset.label = 'Session'; tdS.className = 'mono'; tdS.textContent = d.sessionId;
+          const tdS = document.createElement('td'); tdS.dataset.label = 'Resource'; tdS.className = 'mono'; tdS.textContent = d.sessionId || d.payoutId || '-';
           const tdSt = document.createElement('td'); tdSt.dataset.label = 'Status';
           const sp = document.createElement('span'); sp.className = pillClass(d.status); sp.textContent = d.status; tdSt.append(sp);
           const tdAt = document.createElement('td'); tdAt.dataset.label = 'Attempts'; tdAt.textContent = d.attempts + '/' + d.maxAttempts;
@@ -461,6 +574,17 @@
         dlgInspect.showModal();
       }
 
+      async function inspectPayout(payoutId) {
+        const detail = await api('/api/v1/console/payouts/' + encodeURIComponent(payoutId));
+        document.getElementById('dlg-inspect-title').textContent = 'Payout ' + payoutId;
+        const body = document.getElementById('dlg-inspect-body');
+        body.innerHTML = '';
+        const pre = document.createElement('pre');
+        pre.textContent = JSON.stringify(detail, null, 2);
+        body.append(pre);
+        dlgInspect.showModal();
+      }
+
       async function inspectDelivery(dlv) {
         document.getElementById('dlg-inspect-title').textContent = 'Delivery ' + dlv.id;
         const body = document.getElementById('dlg-inspect-body');
@@ -481,6 +605,7 @@
       document.getElementById('btn-inspect-close').addEventListener('click', () => dlgInspect.close());
       document.getElementById('btn-refresh').addEventListener('click', refresh);
       document.getElementById('btn-filter-sessions').addEventListener('click', loadSessions);
+      document.getElementById('btn-filter-payouts').addEventListener('click', loadPayouts);
       document.getElementById('btn-filter-dlv').addEventListener('click', loadDeliveries);
       document.getElementById('btn-save-key').addEventListener('click', () => {
         adminKey = document.getElementById('admin-key-input').value.trim();
@@ -511,6 +636,33 @@
         });
         dlgSession.close();
         window.open(created.checkoutUrl, '_blank');
+        refresh();
+      });
+
+      document.getElementById('btn-open-payout').addEventListener('click', () => {
+        const suffix = Date.now().toString().slice(-6);
+        document.getElementById('po-ref-id').value = 'wd_demo_' + suffix;
+        document.getElementById('po-order-num').value = 'WD-DEMO-' + suffix;
+        dlgPayout.showModal();
+      });
+      document.getElementById('btn-po-cancel').addEventListener('click', () => dlgPayout.close());
+      document.getElementById('form-payout').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        await api('/api/v1/console/payouts', {
+          method: 'POST',
+          body: JSON.stringify({
+            merchantId: document.getElementById('po-merchant').value,
+            referenceId: document.getElementById('po-ref-id').value,
+            orderNumber: document.getElementById('po-order-num').value,
+            amount: { amountMinor: parseInt(document.getElementById('po-amount').value, 10), currency: document.getElementById('po-currency').value },
+            destination: {
+              type: document.getElementById('po-dest-type').value,
+              label: document.getElementById('po-dest-label').value,
+            },
+            webhookUrl: document.getElementById('po-webhook').value,
+          }),
+        });
+        dlgPayout.close();
         refresh();
       });
 

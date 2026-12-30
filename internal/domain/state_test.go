@@ -108,3 +108,48 @@ func TestMergeFaultConfig(t *testing.T) {
 		t.Fatalf("unexpected merged fault config: %+v", merged)
 	}
 }
+
+func TestValidatePayoutTransition(t *testing.T) {
+	valid := []struct {
+		from PayoutStatus
+		to   PayoutStatus
+	}{
+		{PayoutPending, PayoutProcessing},
+		{PayoutPending, PayoutSucceeded},
+		{PayoutPending, PayoutFailed},
+		{PayoutProcessing, PayoutSucceeded},
+		{PayoutProcessing, PayoutFailed},
+	}
+	for _, tc := range valid {
+		if err := ValidatePayoutTransition(tc.from, tc.to); err != nil {
+			t.Errorf("expected payout transition %s -> %s to be valid, got %v", tc.from, tc.to, err)
+		}
+	}
+
+	invalid := []struct {
+		from PayoutStatus
+		to   PayoutStatus
+	}{
+		{PayoutPending, PayoutPending},
+		{PayoutProcessing, PayoutPending},
+		{PayoutProcessing, PayoutProcessing},
+		{PayoutSucceeded, PayoutFailed},
+		{PayoutSucceeded, PayoutProcessing},
+		{PayoutFailed, PayoutSucceeded},
+		{PayoutFailed, PayoutProcessing},
+	}
+	for _, tc := range invalid {
+		if err := ValidatePayoutTransition(tc.from, tc.to); err == nil {
+			t.Errorf("expected payout transition %s -> %s to be invalid", tc.from, tc.to)
+		}
+	}
+}
+
+func TestIsOpenForPayout(t *testing.T) {
+	if !IsOpenForPayout(PayoutPending) || !IsOpenForPayout(PayoutProcessing) {
+		t.Fatal("expected PENDING and PROCESSING to be open for payout")
+	}
+	if IsOpenForPayout(PayoutSucceeded) || IsOpenForPayout(PayoutFailed) {
+		t.Fatal("expected SUCCEEDED and FAILED not to be open for payout")
+	}
+}

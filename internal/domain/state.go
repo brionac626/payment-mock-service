@@ -49,6 +49,32 @@ func IsOpenForPayment(status SessionStatus) bool {
 	return status == StatusPending || status == StatusAwaitingAction
 }
 
+var allowedPayoutTransitions = map[PayoutStatus]map[PayoutStatus]bool{
+	PayoutPending: {
+		PayoutProcessing: true,
+		PayoutSucceeded:  true,
+		PayoutFailed:     true,
+	},
+	PayoutProcessing: {
+		PayoutSucceeded: true,
+		PayoutFailed:    true,
+	},
+}
+
+// ValidatePayoutTransition checks whether a payout can move from `from` to `to`.
+func ValidatePayoutTransition(from, to PayoutStatus) error {
+	next, ok := allowedPayoutTransitions[from]
+	if !ok || !next[to] {
+		return fmt.Errorf("invalid payout status transition from %s to %s", from, to)
+	}
+	return nil
+}
+
+// IsOpenForPayout reports whether a payout can still transition to a new status.
+func IsOpenForPayout(status PayoutStatus) bool {
+	return status == PayoutPending || status == PayoutProcessing
+}
+
 // MergeFaultConfig merges merchant defaults, session overrides, and request overrides.
 func MergeFaultConfig(base, override FaultConfig) FaultConfig {
 	out := base

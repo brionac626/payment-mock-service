@@ -301,6 +301,139 @@ func RunConformanceSuite(t *testing.T, newStore func(t *testing.T) store.Store) 
 			t.Fatalf("unexpected overview stats: %+v err=%v", stats, err)
 		}
 	})
+
+	t.Run("payout_crud_idempotency_and_outbox", func(t *testing.T) {
+		s := newStore(t)
+		seedMerchant(t, s, "m1", "k1")
+		seedMerchant(t, s, "m2", "k2")
+
+		now := time.Now().UTC()
+		p1 := samplePayout("po_1", "m1", "wd_1", "po-idem-1", 5000)
+		p1.CreatedAt = now
+
+		if err := s.WithTx(ctx, func(tx store.Tx) error {
+			_, err := tx.CreatePayout(ctx, p1)
+			return err
+		}); err != nil {
+			t.Fatalf("create payout: %v", err)
+		}
+
+		// Same idempotency key for same merchant conflicts.
+		pDup := samplePayout("po_2", "m1", "wd_2", "po-idem-1", 5000)
+		if err := s.WithTx(ctx, func(tx store.Tx) error {
+			_, err := tx.CreatePayout(ctx, pDup)
+			return err
+		}); !errors.Is(err, store.ErrConflict) {
+			t.Fatalf("expected ErrConflict for duplicate payout idempotency key, got %v", err)
+		}
+
+		// Lookup by idempotency key works.
+		if err := s.WithTx(ctx, func(tx store.Tx) error {
+			got, err := tx.GetPayoutByIdempotencyKey(ctx, "m1", "po-idem-1")
+			if err != nil || got.PayoutID != "po_1" {
+				t.Fatalf("GetPayoutByIdempotencyKey failed: got=%+v err=%v", got, err)
+			}
+			return nil
+		}); err != nil {
+			t.Fatalf("idempotency lookup tx failed: %v", err)
+		}
+
+		// Cross-merchant idempotency key succeeds.
+		pOther := samplePayout("po_3", "m2", "wd_3", "po-idem-1", 2500)
+		if err := s.WithTx(ctx, func(tx store.Tx) error {
+			_, err := tx.CreatePayout(ctx, pOther)
+			return err
+		}); err != nil {
+			t.Fatalf("expected cross-merchant payout idempotency key allowed, got %v", err)
+		}
+
+		// Update payout status and enqueue payout webhook delivery (empty SessionID, non-empty PayoutID).
+		if err := s.WithTx(ctx, func(tx store.Tx) error {
+			cur, err := tx.GetPayoutForUpdate(ctx, "po_1")
+			if err != nil {
+				return err
+			}
+			cur.Status = domain.PayoutSucceeded
+			evtID := "evt_po_1"
+			evtType := "payout.succeeded"
+			cur.LastEventID = &evtID
+			cur.LastEventType = &evtType
+			cur.LastEventPayload = []byte(`{"eventId":"evt_po_1"}`)
+			if _, err := tx.UpdatePayout(ctx, cur); err != nil {
+				return err
+			}
+			_, err = tx.EnqueueWebhookDelivery(ctx, domain.WebhookDelivery{
+				ID:              "dlv_po_1",
+				PayoutID:        "po_1",
+				MerchantID:      "m1",
+				ProviderProfile: "standard",
+				EventID:         evtID,
+				EventType:       evtType,
+				TargetURL:       "http://127.0.0.1:1/hook",
+				ContentType:     "application/json",
+				Payload:         cur.LastEventPayload,
+				Status:          domain.DeliveryPending,
+				MaxAttempts:     3,
+				NextAttemptAt:   now.Add(-time.Second),
+			})
+			return err
+		}); err != nil {
+			t.Fatalf("update payout and enqueue delivery: %v", err)
+		}
+
+		page, err := s.ListPayouts(ctx, store.PayoutFilter{MerchantID: "m1", Status: string(domain.PayoutSucceeded)})
+		if err != nil || page.TotalItems != 1 || page.Items[0].PayoutID != "po_1" {
+			t.Fatalf("unexpected payout list: %+v err=%v", page, err)
+		}
+
+		dlvs, err := s.ListWebhookDeliveries(ctx, store.DeliveryFilter{PayoutID: "po_1"})
+		if err != nil || dlvs.TotalItems != 1 || dlvs.Items[0].PayoutID != "po_1" || dlvs.Items[0].SessionID != "" {
+			t.Fatalf("unexpected payout deliveries: %+v err=%v", dlvs, err)
+		}
+
+		var claimed []domain.WebhookDelivery
+		if err := s.WithTx(ctx, func(tx store.Tx) error {
+			var err error
+			claimed, err = tx.ClaimDueDeliveries(ctx, now, 10)
+			return err
+		}); err != nil || len(claimed) != 1 || claimed[0].PayoutID != "po_1" {
+			t.Fatalf("unexpected claimed payout deliveries: %+v err=%v", claimed, err)
+		}
+
+		sc := int32(200)
+		if err := s.WithTx(ctx, func(tx store.Tx) error {
+			if err := tx.InsertWebhookAttempt(ctx, domain.WebhookAttempt{
+				ID:             "att_po_1",
+				DeliveryID:     "dlv_po_1",
+				PayoutID:       "po_1",
+				EventID:        "evt_po_1",
+				EventType:      "payout.succeeded",
+				AttemptNumber:  1,
+				RequestHeaders: map[string]string{"X-Payment-Event-Id": "evt_po_1"},
+				HTTPStatus:     &sc,
+				LatencyMs:      8,
+			}); err != nil {
+				return err
+			}
+			d := claimed[0]
+			d.Attempts = 1
+			d.Status = domain.DeliveryDelivered
+			d.LastHTTPStatus = &sc
+			return tx.UpdateDeliveryResult(ctx, d)
+		}); err != nil {
+			t.Fatalf("insert payout attempt: %v", err)
+		}
+
+		atts, err := s.ListWebhookAttemptsByPayout(ctx, "po_1")
+		if err != nil || len(atts) != 1 || atts[0].PayoutID != "po_1" || atts[0].SessionID != "" {
+			t.Fatalf("unexpected payout attempts: %+v err=%v", atts, err)
+		}
+
+		stats, err := s.GetOverviewStats(ctx)
+		if err != nil || stats.TotalPayouts != 2 || stats.PayoutsByStatus["SUCCEEDED"] != 1 || stats.PayoutsByStatus["PENDING"] != 1 {
+			t.Fatalf("unexpected overview stats with payouts: %+v err=%v", stats, err)
+		}
+	})
 }
 
 func seedMerchant(t *testing.T, s store.Store, id, apiKey string) {
@@ -337,5 +470,23 @@ func sampleSession(id, merchantID, orderID, idemKey string, amount int64, expire
 		Metadata:              map[string]string{"env": "test"},
 		FaultConfig:           domain.FaultConfig{DuplicateDeliveryCount: 1},
 		ExpiresAt:             expiresAt,
+	}
+}
+
+func samplePayout(id, merchantID, refID, idemKey string, amount int64) domain.Payout {
+	return domain.Payout{
+		PayoutID:        id,
+		MerchantID:      merchantID,
+		ProviderProfile: "standard",
+		IdempotencyKey:  idemKey,
+		ReferenceID:     refID,
+		OrderNumber:     "WD-" + refID,
+		Status:          domain.PayoutPending,
+		AmountMinor:     amount,
+		Currency:        "USD",
+		Destination:     domain.PayoutDestination{Type: "bank_account", Label: "Demo Bank ****1234"},
+		WebhookURL:      "http://127.0.0.1:1/hook",
+		Metadata:        map[string]string{"direction": "withdraw"},
+		FaultConfig:     domain.FaultConfig{DuplicateDeliveryCount: 1},
 	}
 }

@@ -17,6 +17,7 @@ const deliveryLease = 30 * time.Second
 type state struct {
 	merchants  map[string]domain.Merchant
 	sessions   map[string]domain.PaymentSession
+	payouts    map[string]domain.Payout
 	refunds    map[string]domain.RefundRecord
 	deliveries map[string]domain.WebhookDelivery
 	attempts   map[string]domain.WebhookAttempt
@@ -26,6 +27,7 @@ func newState() state {
 	return state{
 		merchants:  make(map[string]domain.Merchant),
 		sessions:   make(map[string]domain.PaymentSession),
+		payouts:    make(map[string]domain.Payout),
 		refunds:    make(map[string]domain.RefundRecord),
 		deliveries: make(map[string]domain.WebhookDelivery),
 		attempts:   make(map[string]domain.WebhookAttempt),
@@ -36,6 +38,7 @@ func (s state) clone() state {
 	c := state{
 		merchants:  make(map[string]domain.Merchant, len(s.merchants)),
 		sessions:   make(map[string]domain.PaymentSession, len(s.sessions)),
+		payouts:    make(map[string]domain.Payout, len(s.payouts)),
 		refunds:    make(map[string]domain.RefundRecord, len(s.refunds)),
 		deliveries: make(map[string]domain.WebhookDelivery, len(s.deliveries)),
 		attempts:   make(map[string]domain.WebhookAttempt, len(s.attempts)),
@@ -45,6 +48,9 @@ func (s state) clone() state {
 	}
 	for k, v := range s.sessions {
 		c.sessions[k] = cloneSession(v)
+	}
+	for k, v := range s.payouts {
+		c.payouts[k] = clonePayout(v)
 	}
 	for k, v := range s.refunds {
 		c.refunds[k] = v
@@ -219,6 +225,70 @@ func (s *Store) ListRefundsBySession(_ context.Context, sessionID string) ([]dom
 	return out, nil
 }
 
+func (s *Store) GetPayout(_ context.Context, payoutID string) (domain.Payout, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.data.payouts[payoutID]
+	if !ok {
+		return domain.Payout{}, store.ErrNotFound
+	}
+	return clonePayout(p), nil
+}
+
+func (s *Store) ListPayouts(_ context.Context, filter store.PayoutFilter) (store.PayoutPage, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	page, pageSize := store.NormalizePagination(filter.Page, filter.PageSize)
+	q := strings.ToLower(strings.TrimSpace(filter.ReferenceQuery))
+
+	matched := make([]domain.Payout, 0)
+	for _, p := range s.data.payouts {
+		if filter.MerchantID != "" && p.MerchantID != filter.MerchantID {
+			continue
+		}
+		if filter.Status != "" && string(p.Status) != filter.Status {
+			continue
+		}
+		if q != "" {
+			if !strings.Contains(strings.ToLower(p.ReferenceID), q) &&
+				!strings.Contains(strings.ToLower(p.OrderNumber), q) &&
+				!strings.Contains(strings.ToLower(p.PayoutID), q) {
+				continue
+			}
+		}
+		matched = append(matched, clonePayout(p))
+	}
+	sort.Slice(matched, func(i, j int) bool {
+		if matched[i].CreatedAt.Equal(matched[j].CreatedAt) {
+			return matched[i].PayoutID > matched[j].PayoutID
+		}
+		return matched[i].CreatedAt.After(matched[j].CreatedAt)
+	})
+	total := len(matched)
+	start := (page - 1) * pageSize
+	if start >= total {
+		return store.PayoutPage{Items: []domain.Payout{}, Page: page, PageSize: pageSize, TotalItems: total}, nil
+	}
+	end := start + pageSize
+	if end > total {
+		end = total
+	}
+	return store.PayoutPage{Items: matched[start:end], Page: page, PageSize: pageSize, TotalItems: total}, nil
+}
+
+func (s *Store) ListWebhookAttemptsByPayout(_ context.Context, payoutID string) ([]domain.WebhookAttempt, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]domain.WebhookAttempt, 0)
+	for _, a := range s.data.attempts {
+		if a.PayoutID == payoutID {
+			out = append(out, cloneAttempt(a))
+		}
+	}
+	sortAttempts(out)
+	return out, nil
+}
+
 func (s *Store) ListWebhookDeliveries(_ context.Context, filter store.DeliveryFilter) (store.DeliveryPage, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -230,6 +300,9 @@ func (s *Store) ListWebhookDeliveries(_ context.Context, filter store.DeliveryFi
 			continue
 		}
 		if filter.SessionID != "" && d.SessionID != filter.SessionID {
+			continue
+		}
+		if filter.PayoutID != "" && d.PayoutID != filter.PayoutID {
 			continue
 		}
 		if filter.Status != "" && string(d.Status) != filter.Status {
@@ -301,9 +374,14 @@ func (s *Store) GetOverviewStats(_ context.Context) (store.OverviewStats, error)
 		TotalMerchants:   len(s.data.merchants),
 		TotalSessions:    len(s.data.sessions),
 		SessionsByStatus: make(map[string]int),
+		TotalPayouts:     len(s.data.payouts),
+		PayoutsByStatus:  make(map[string]int),
 	}
 	for _, sess := range s.data.sessions {
 		stats.SessionsByStatus[string(sess.Status)]++
+	}
+	for _, p := range s.data.payouts {
+		stats.PayoutsByStatus[string(p.Status)]++
 	}
 	for _, d := range s.data.deliveries {
 		switch d.Status {
@@ -377,6 +455,55 @@ func (t *memTx) UpdateSession(_ context.Context, sess domain.PaymentSession) (do
 	sess.UpdatedAt = time.Now().UTC()
 	t.s.sessions[sess.SessionID] = cloneSession(sess)
 	return cloneSession(sess), nil
+}
+
+func (t *memTx) GetPayoutForUpdate(_ context.Context, payoutID string) (domain.Payout, error) {
+	p, ok := t.s.payouts[payoutID]
+	if !ok {
+		return domain.Payout{}, store.ErrNotFound
+	}
+	return clonePayout(p), nil
+}
+
+func (t *memTx) GetPayoutByIdempotencyKey(_ context.Context, merchantID, key string) (domain.Payout, error) {
+	if key == "" {
+		return domain.Payout{}, store.ErrNotFound
+	}
+	for _, p := range t.s.payouts {
+		if p.MerchantID == merchantID && p.IdempotencyKey == key {
+			return clonePayout(p), nil
+		}
+	}
+	return domain.Payout{}, store.ErrNotFound
+}
+
+func (t *memTx) CreatePayout(_ context.Context, p domain.Payout) (domain.Payout, error) {
+	if _, exists := t.s.payouts[p.PayoutID]; exists {
+		return domain.Payout{}, store.ErrConflict
+	}
+	if p.IdempotencyKey != "" {
+		for _, existing := range t.s.payouts {
+			if existing.MerchantID == p.MerchantID && existing.IdempotencyKey == p.IdempotencyKey {
+				return domain.Payout{}, store.ErrConflict
+			}
+		}
+	}
+	now := time.Now().UTC()
+	if p.CreatedAt.IsZero() {
+		p.CreatedAt = now
+	}
+	p.UpdatedAt = now
+	t.s.payouts[p.PayoutID] = clonePayout(p)
+	return clonePayout(p), nil
+}
+
+func (t *memTx) UpdatePayout(_ context.Context, p domain.Payout) (domain.Payout, error) {
+	if _, exists := t.s.payouts[p.PayoutID]; !exists {
+		return domain.Payout{}, store.ErrNotFound
+	}
+	p.UpdatedAt = time.Now().UTC()
+	t.s.payouts[p.PayoutID] = clonePayout(p)
+	return clonePayout(p), nil
 }
 
 func (t *memTx) CreateRefund(_ context.Context, r domain.RefundRecord) (domain.RefundRecord, error) {
@@ -518,6 +645,38 @@ func cloneSession(s domain.PaymentSession) domain.PaymentSession {
 		s.LastEventPayload = cp
 	}
 	return s
+}
+
+func clonePayout(p domain.Payout) domain.Payout {
+	if p.Metadata != nil {
+		cp := make(map[string]string, len(p.Metadata))
+		for k, v := range p.Metadata {
+			cp[k] = v
+		}
+		p.Metadata = cp
+	}
+	if p.FailureCode != nil {
+		v := *p.FailureCode
+		p.FailureCode = &v
+	}
+	if p.FailureReason != nil {
+		v := *p.FailureReason
+		p.FailureReason = &v
+	}
+	if p.LastEventID != nil {
+		v := *p.LastEventID
+		p.LastEventID = &v
+	}
+	if p.LastEventType != nil {
+		v := *p.LastEventType
+		p.LastEventType = &v
+	}
+	if p.LastEventPayload != nil {
+		cp := make([]byte, len(p.LastEventPayload))
+		copy(cp, p.LastEventPayload)
+		p.LastEventPayload = cp
+	}
+	return p
 }
 
 func cloneDelivery(d domain.WebhookDelivery) domain.WebhookDelivery {

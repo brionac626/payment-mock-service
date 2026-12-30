@@ -11,6 +11,7 @@
 - **完整交易生命週期與故障注入**：
   - 支援 `PENDING` / `AWAITING_ACTION` / `AUTHORIZED` / `SUCCEEDED` / `PARTIALLY_REFUNDED` / `REFUNDED` / `FAILED` / `EXPIRED` / `VOIDED`。
   - 支援信用卡 3DS、預授權／請款／取消授權（Auth / Capture / Void）、部分與全額退款、ATM 虛擬帳號與超商代碼非同步繳費流程。
+  - **支援雙向出金（Payouts）**：獨立 `/api/v1/payouts` API、`PENDING → PROCESSING → SUCCEEDED / FAILED` 狀態機、Outbox Webhook、故障注入與 `pkg/mockpay` SDK 方法，維持既有 Pay-in v1 100% 相容。
   - 支援 `webhookDelayMs`、`corruptSignature`、`duplicateDeliveryCount`、`autoOutcome` 與背景逾期掃描（Expiry Sweeper）。
 - **持久化 Webhook Outbox 與即時重簽**：重試與手動 Replay 會在派發當下以最新時間戳重算簽章，同時維持相同 `eventId` 與 `payload` 供消費端驗證冪等性。
 - **可擴充 `ProviderProfile` 協定層**：內建 `standard`（v1）與 `stripe-compat` 示範轉接器，詳見 [docs/extending-providers.md](docs/extending-providers.md)。
